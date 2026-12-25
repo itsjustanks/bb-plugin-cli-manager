@@ -46,6 +46,7 @@ async function setup(connections: object[] | Error = [], appUrl: string | null =
   return {
     cli: (...argv: string[]) => harness.behavior.runCli(argv, { threadId: "thr_1" } as never),
     overview: () => rpc<Overview>("overview", null),
+    waiting: () => rpc<number>("waiting", null),
     tools: async (app: string) => (await rpc<{ tools: PageTool[] }>("tools", { app })).tools,
     tool: (app: string, tool: string) => rpc<ToolDetail>("tool", { app, tool }),
     change: (body: object, headers: Record<string, string> = BROWSER, caller?: object) =>
@@ -101,17 +102,17 @@ test("names that would share a short name each get their own", async () => {
   expect(await (await world.change({ ...PAID, name: "Paid (Media)", url: "https://other.test/mcp" })).json()).toEqual({ id: "paid-media-2" });
 });
 
-test("MCP connections are offered, with the reason when one can't move", async () => {
+test("MCP connections are offered, the ones that can be added first, with the reason when one can't", async () => {
   const world = await setup([
+    connection("Mailer", "https://mailer.test/mcp", { headerNames: ["x-key"] }),
     connection("Helpdesk", "https://help.test/mcp", { enabled: false }),
-    connection("Composio", "https://composio.test/mcp", { headerNames: ["x-key"] }),
     connection("Bank", "https://bank.test/mcp", { homeProjectId: "proj_1" }),
     connection("Search Atlas", "https://mcp.searchatlas.com/mcp/", { enabled: false }),
   ]);
   const { mcp, apps } = await world.overview();
   expect(mcp).toEqual([
     { name: "Helpdesk", url: "https://help.test/mcp", host: "help.test", problem: null },
-    expect.objectContaining({ name: "Composio", problem: expect.stringContaining("uses a key") }),
+    expect.objectContaining({ name: "Mailer", problem: expect.stringContaining("uses a key") }),
     expect.objectContaining({ name: "Bank", problem: expect.stringContaining("one project") }),
   ]);
   expect(apps[0]!.alsoInMcp).toBe(false); // it is there, but switched off
@@ -158,6 +159,7 @@ test("a tool's page shows the command an agent runs", async () => {
 test("the page says what the user was asked, and what loading every tool would cost", async () => {
   const world = await setup();
   await world.cli("run", "searchatlas", "ppc_set_remote_status", "--why", "Pauses the winter campaign.", "--wait", "0");
+  expect(await world.waiting()).toBe(1);
   const { requests, apps, guideTokens } = await world.overview();
   expect(requests).toMatchObject([{ appName: "Search Atlas", tool: "ppc_set_remote_status", why: "Pauses the winter campaign.", state: "waiting" }]);
   expect(apps[0]!.loadTokens).toBeGreaterThan(100);

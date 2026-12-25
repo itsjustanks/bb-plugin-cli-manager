@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { definePluginApp, experimental_THREAD_INFO_SECTION_GROUPS as SECTION_GROUPS } from "@get-bb/plugin-sdk/app";
 import type { PluginPendingInteractionProps } from "@get-bb/plugin-sdk/app";
+import { ManagerPage, useWaitingBadge } from "@/components/page";
 import { ThreadApps } from "@/components/thread-apps";
 import { Button } from "@/components/ui/button";
 import type { CardPayload } from "./lib/approvals";
@@ -88,6 +89,10 @@ function ApprovalCard({ interaction, submit, cancel }: PluginPendingInteractionP
 }
 
 export default definePluginApp((app) => {
+  app.slots.navPanel({
+    id: "home", title: "CLI Manager", icon: "Terminal", path: "home",
+    component: ManagerPage, experimental_useBadge: useWaitingBadge,
+  });
   app.slots.pendingInteraction({ id: "approval", component: ApprovalCard });
   // Next to BB's own MCP connections, in the card beside the chat and in the Info tab.
   const place = { id: "apps", group: SECTION_GROUPS.related, order: 31 };

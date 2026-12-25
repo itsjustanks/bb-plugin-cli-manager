@@ -41,5 +41,8 @@ credits, contact people or change something, and any tool nobody has reviewed.
 - `bb cli-manager ask-first <app> <tool>...` makes tools ask again, at once.
 - `bb cli-manager remove <app> --why "..."` signs out and forgets the app. The user approves it.
 
+The user can also do all of this on the CLI Manager page in BB's sidebar, which
+lists every tool and has a switch for whether it runs freely.
+
 If an app has a good command of its own, such as `gh`, `vercel`, `supabase` or
 `cio`, use that instead.

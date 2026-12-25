@@ -45,7 +45,7 @@ export interface Call {
 export interface ApprovalRequest extends Call {
   id: string;
   appName: string;
-  /** What the agent said it is for. Requests from before 0.2 don't have it. */
+  /** What the agent said it is for. The oldest requests don't have it. */
   why?: string;
   createdAt: number;
   /** `waiting` and `running` are unfinished; the rest are final. */

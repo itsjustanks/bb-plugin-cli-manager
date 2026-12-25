@@ -1,9 +1,20 @@
 {
   "name": "bb-plugin-cli-manager",
   "version": "0.1.0",
+  "description": "Turns your apps' MCP connections into one command for BB agents, and asks you before anything risky.",
+  "license": "MIT",
+  "author": "itsjustanks",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/itsjustanks/bb-plugin-cli-manager.git"
+  },
   "type": "module",
   "keywords": [
-    "bb-plugin"
+    "bb-plugin",
+    "cli",
+    "mcp",
+    "approvals",
+    "search-atlas"
   ],
   "engines": {
     "bb": ">=0.52",
@@ -11,14 +22,16 @@
   },
   "bb": {
     "name": "CLI Manager",
-    "description": "One command for your connected apps. Reviewed lookups run freely; anything that may spend credits, contact people or change something asks you first.",
+    "description": "One command for all your apps’ tools. Reviewed lookups run at once, and you approve everything else first.",
     "branding": {
       "icon": "Terminal"
     },
     "server": "./server.ts",
     "app": "./app.tsx"
   },
-  "bbMarketplace": {},
+  "bbMarketplace": {
+    "category": "command-line"
+  },
   "dependencies": {
     "@radix-ui/react-slot": "^1.5.1",
     "mcporter": "0.20.1",

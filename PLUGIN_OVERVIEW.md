@@ -1,25 +1,30 @@
-One command for the apps your agents use, with you in charge of anything that
-costs money or reaches other people.
+Apps share their tools with agents through MCP. One app can have hundreds, and a
+chat may load them all before it starts. CLI Manager turns your apps into one
+command, so agents look up only the tool they need.
 
 ## What you get
 
-- A `bb cli-manager` command that finds, explains and runs the tools in your
-  connected apps, without loading every tool into every chat.
-- Search Atlas built in: SEO, ads, AI visibility, local listings, content and
-  outreach. Reviewed lookups run straight away.
-- A card in the thread before anything that may spend credits, contact people or
-  change something. It runs only if you press **Approve once**.
-- A section beside each chat with your apps, a sign-in link when one is needed,
-  and a switch to turn an app off in that chat.
-- Room for more apps. In a new app, everything asks you first until you agree
-  that a tool can run freely.
+- **One command.** With `bb cli-manager`, agents find, read about and run the
+  tools in every app you connect.
+- **A page in the sidebar.** See your apps, how much chat space the command
+  saves, every tool, and what agents have asked you to approve.
+- **MCP to command.** Add an app from BB’s MCP connections, or paste its MCP
+  address.
+- **You decide what runs.** Reviewed lookups run at once. Anything else shows you
+  a card first, and runs only if you press **Approve once**. In a new app, every
+  tool asks until you say it can run freely.
+- **A switch in each chat.** Turn an app off for one chat, beside BB’s own
+  connections.
 
-## How it works
+Search Atlas is built in, with its lookups already reviewed.
 
-You sign in to each app once. Each sign-in is stored encrypted on your BB
-server, apart from the others. Requests go from there to that app and nowhere
-else.
+## Good to know
 
-## For agents
-
-The bundled skill explains how to find a tool, run it, and wait for your answer.
+- You sign in to each app once. Sign-ins are stored encrypted on your BB server,
+  and requests go from there to that app.
+- Apps need an https MCP address, and a sign-in page or no login. Apps that need
+  an API key aren’t supported yet.
+- The card stops mistakes and shortcuts. It can’t stop a program with full access
+  to your BB server that sets out to get around it.
+- An app that is also on in BB’s MCP connections can still be used from there
+  without a card. The page tells you when that is the case.

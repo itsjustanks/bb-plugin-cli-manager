@@ -83,6 +83,7 @@ export function servePage(
           tools: tools && { total: tools.length, free: tools.filter((tool) => !reasonToAsk(tool, app.lookups)).length },
           loadTokens: tools && tokens(JSON.stringify(tools.map(({ hints: _hints, ...tool }) => tool))),
           problem: options.problemWith(app),
+          builtIn: app.builtIn,
           alsoInMcp: connections.some(
             ({ url, enabled, projects }) => sameAddress(url, app.url) && (enabled || projects.some((project) => project.enabled)),
           ),
@@ -93,11 +94,12 @@ export function servePage(
         .filter(({ url }) => URL.canParse(url) && !known.some((app) => sameAddress(app.url, url)))
         .map(({ name, url, homeProjectId, headerNames }): McpConnection => {
           let problem: string | null = null;
-          if (headerNames.length > 0) problem = "It uses a key. CLI Manager only works with a sign-in page or no login so far.";
-          else if (homeProjectId) problem = "It is only for one project. CLI Manager apps work in every chat.";
+          if (headerNames.length > 0) problem = "It uses a key, which CLI Manager can't store yet.";
+          else if (homeProjectId) problem = "It belongs to one project, and apps here work in every chat.";
           else if (new URL(url).protocol !== "https:") problem = "Its address doesn't start with https.";
           return { name, url, host: new URL(url).host, problem };
-        }),
+        })
+        .sort((a, b) => Number(a.problem !== null) - Number(b.problem !== null)),
       commands: READY_COMMANDS.filter(({ command }) => path.some((folder) => existsSync(join(folder, command)))),
       requests: approvals
         .recent(20)

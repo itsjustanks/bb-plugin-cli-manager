@@ -93,6 +93,7 @@ export function createPlugin(builtIn: BuiltInApp[], serverFor: (app: App, bbAddr
     });
     bb.rpc.register(rpcContract, {
       overview: () => page.overview(),
+      waiting: () => approvals.openRequests().filter(({ state }) => state === "waiting").length,
       tools: ({ app }) => ({ tools: page.tools(app) }),
       tool: ({ app, tool }) => page.tool(app, tool),
       // Only reads what is saved, so opening a chat never waits for an app.
