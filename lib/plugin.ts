@@ -1,0 +1,485 @@
+import { randomBytes } from "node:crypto";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { cliCommand, defineCli, experimental_PluginRpcRefusal as RpcRefusal, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
+import { createAppStore, MANAGER_ID, type App, type BuiltInApp } from "./app-store";
+import { createApprovals, report, type CardText } from "./approvals";
+import { connectTo, type CallOutcome, type ServerDefinition } from "./connection";
+import { rpcContract } from "./contract";
+import { readJson, writePrivate } from "./files";
+import { inputProblem, isMarked, reasonToAsk, search, type Tool } from "./gate";
+import { servePage } from "./page";
+import { serveSignIn, signInLink } from "./sign-in";
+import { clip, firstSentence, messageOf } from "./text";
+
+const DAY = 24 * 60 * 60_000;
+const CALL_TIMEOUT = 5 * 60_000;
+const MAX_INPUT = 40_000;
+const MANAGER = "CLI Manager";
+
+export function createPlugin(builtIn: BuiltInApp[], serverFor: (app: App, bbAddress: string) => ServerDefinition) {
+  return async function plugin(bb: BbPluginApi): Promise<void> {
+    const settings = bb.settings.define({
+      bbAddress: {
+        type: "string",
+        label: "Your BB address",
+        description: "Apps send you back here after you sign in. Filled in the first time you open the CLI Manager page.",
+        default: "",
+      },
+      vaultKey: {
+        type: "string",
+        secret: true,
+        label: "Sign-in encryption key",
+        description: "Made automatically. Clearing it signs you out of every app.",
+      },
+    });
+    let knownAddress = String((await settings.get()).bbAddress).trim() || bb.server.experimental_appUrl;
+    const bbAddress = () => (knownAddress ?? bb.server.loopbackBaseUrl).replace(/\/+$/, "");
+
+    const lifecycle = new AbortController();
+    bb.onDispose(() => lifecycle.abort());
+    const { signal } = lifecycle;
+    // Read once: BB refuses this call after a reload, when a killed call still has to be recorded.
+    const directory = bb.storage.experimental_directory();
+
+    let vaultKey: Promise<string> | undefined;
+    const vaultPassword = () =>
+      (vaultKey ??= settings.get().then(async (saved) => {
+        if (saved.vaultKey) return String(saved.vaultKey);
+        const made = randomBytes(32).toString("base64url");
+        await settings.experimental_set({ vaultKey: made });
+        return made;
+      }));
+    const tell = (threadId: string, text: string) =>
+      bb.sdk.threads
+        .send({ threadId, mode: "auto", input: [{ type: "text", text, mentions: [] }] })
+        .then(() => {})
+        .catch((error: unknown) => bb.log.warn(`could not message ${threadId}: ${messageOf(error)}`));
+
+    const showChanges = () => bb.rpc.experimental_invalidateAll();
+    /** Why each app that can't be reached can't be, when a sign-in would not fix it. */
+    const problems = new Map<string, string>();
+    const apps = createAppStore(directory, builtIn);
+    const approvals = createApprovals(bb, { directory: join(directory, "requests"), signal, tell, onChange: () => showChanges() });
+    const connect = (app: App) =>
+      connectTo({
+        app,
+        home: join(apps.folder(app.id), "mcporter"),
+        server: serverFor(app, bbAddress()),
+        vaultPassword,
+        signal,
+        onProblem: ({ signedOut, text }) => {
+          if (signedOut) rmSync(listFile(app), { force: true }); // so the screens offer a sign-in
+          else problems.set(app.id, text);
+          showChanges();
+        },
+      });
+
+    // ---- the screens -------------------------------------------------------
+
+    const page = servePage(bb, {
+      apps,
+      approvals,
+      savedTools: (app) => savedTools(app)?.tools ?? null,
+      refreshTools,
+      problemWith: (app) => problems.get(app.id) ?? null,
+      signInUrl: (app) => signInLink(bbAddress(), app, undefined),
+      knowsAddress: () => Boolean(knownAddress),
+      rememberAddress: async (address) => {
+        await settings.experimental_set({ bbAddress: address });
+        knownAddress = address;
+      },
+      onChange: showChanges,
+    });
+    bb.rpc.register(rpcContract, {
+      overview: () => page.overview(),
+      tools: ({ app }) => ({ tools: page.tools(app) }),
+      tool: ({ app, tool }) => page.tool(app, tool),
+      // Only reads what is saved, so opening a chat never waits for an app.
+      apps: ({ threadId }) => ({
+        apps: apps.list().map((app) => ({
+          id: app.id,
+          name: app.name,
+          host: new URL(app.url).host,
+          tools: savedTools(app)?.tools.length ?? null,
+          on: apps.isOn(app.id, threadId),
+          signInUrl: signInLink(bbAddress(), app, threadId),
+        })),
+      }),
+      setOn({ threadId, app: id, on }) {
+        if (!apps.list().some((app) => app.id === id)) throw new RpcRefusal({ code: "not_found", message: `There is no app "${id}".` });
+        apps.setOn(id, threadId, on);
+        showChanges();
+        return null;
+      },
+    });
+    bb.events.on("thread.deleted", ({ thread }) => apps.forgetThread(thread.id));
+
+    /** The app, unless the user switched it off in the thread that asks. */
+    function usable(id: string, threadId: string | undefined): App {
+      const app = apps.get(id);
+      if (!apps.isOn(id, threadId)) throw new PluginCliError(`The user switched ${app.name} off in this thread, so don't use it here.`);
+      return app;
+    }
+
+    // ---- tool lists --------------------------------------------------------
+
+    const listFile = (app: App) => join(apps.folder(app.id), "tools.json");
+    const savedTools = (app: App) => readJson<{ fetchedAt: number; tools: Tool[] }>(listFile(app));
+    const saveTools = (app: App, tools: Tool[]): Tool[] => {
+      writePrivate(listFile(app), { fetchedAt: Date.now(), tools });
+      problems.delete(app.id);
+      showChanges();
+      return tools;
+    };
+    serveSignIn(bb, {
+      signal,
+      findApp: (id) => apps.list().find((app) => app.id === id),
+      connect,
+      onTools: saveTools,
+      tell,
+    });
+    const refreshing = new Map<string, Promise<Tool[]>>();
+    function refreshTools(app: App): Promise<Tool[]> {
+      const running = refreshing.get(app.id);
+      if (running) return running;
+      const started = connect(app)
+        .listTools()
+        .then((tools) => saveTools(app, tools))
+        .finally(() => refreshing.delete(app.id));
+      refreshing.set(app.id, started);
+      return started;
+    }
+    async function toolsOf(app: App): Promise<Tool[]> {
+      const saved = savedTools(app);
+      return saved && Date.now() - saved.fetchedAt < DAY ? saved.tools : await refreshTools(app);
+    }
+    async function findTool(app: App, name: string): Promise<Tool> {
+      const exact = (tools: Tool[]) => tools.find((tool) => tool.name === name);
+      const tool = exact(await toolsOf(app).catch(fail)) ?? exact(await refreshTools(app).catch(fail));
+      if (!tool) throw new PluginCliError(`${app.name} has no tool named "${name}".`, { hint: "Use `bb cli-manager find <words>`." });
+      return tool;
+    }
+    /** Runs `job` on every app at once. An app that fails gives its error instead. */
+    const onEach = <Result>(chosen: App[], job: (app: App) => Promise<Result>) =>
+      Promise.all(
+        chosen.map(async (app) => {
+          try {
+            return { app, result: await job(app) };
+          } catch (error) {
+            return { app, error: messageOf(error) };
+          }
+        }),
+      );
+
+    // ---- changes to the manager itself: the user decides these too ---------
+
+    async function askAboutManager(
+      ctx: { threadId?: string; signal?: AbortSignal },
+      options: { why?: string; wait: number },
+      change: { tool: string; args: Record<string, unknown> } & Pick<CardText, "heading" | "reason" | "target" | "action" | "input" | "description">,
+      apply: () => string,
+    ) {
+      const { tool, args, ...card } = change;
+      const { threadId, why } = needsUser(ctx.threadId, options.why, `\`${tool}\``);
+      const entry = approvals.ask({ threadId, appId: MANAGER_ID, tool, args }, MANAGER, { ...card, why }, async () => ({
+        status: "ok",
+        text: apply(),
+      }));
+      return await approvals.waitFor(entry, options.wait, ctx.signal, false);
+    }
+
+    // ---- the command -------------------------------------------------------
+
+    const full = { type: "boolean", description: "Print everything, however long" } as const;
+    const why = { type: "string", description: "One plain sentence for the user: what this does and why. Needed when it asks" } as const;
+    const wait = {
+      type: "integer",
+      min: 0,
+      max: 600,
+      default: 90,
+      description: "Seconds to wait for the user before returning; the card stays open for a day",
+    } as const;
+    const appName = { name: "app", description: "The app's short name, from `list`", required: true } as const;
+    const toolName = { name: "tool", description: "Exact tool name", required: true } as const;
+    const toolNames = { name: "tools", description: "Exact tool names", required: true, variadic: true } as const;
+
+    bb.cli.register(
+      defineCli({
+        name: "cli-manager",
+        summary: "One command for your connected apps. Reviewed lookups run freely; anything else asks the user first.",
+        commands: {
+          list: cliCommand({
+            summary: "List the connected apps, whether each is signed in, and what is waiting for the user",
+            async run(_input, ctx) {
+              const checked = await onEach(apps.list(), (app) => refreshTools(usable(app.id, ctx.threadId)));
+              const lines = checked.map(({ app, result, error }) => {
+                const free = result?.filter((tool) => !reasonToAsk(tool, app.lookups)).length ?? 0;
+                const state = result
+                  ? `Connected. ${result.length} tools: ${free} run freely, ${result.length - free} ask the user first.`
+                  : error;
+                return `${app.id}  ${app.name}  ${new URL(app.url).host}\n  ${state}`;
+              });
+              const waiting = approvals.openRequests().map(({ id, appId, tool, state }) => `  ${id}  ${appId} ${tool}  ${state}`);
+              return out([...lines, ...(waiting.length > 0 ? ["Open requests:", ...waiting] : [])].join("\n"));
+            },
+          }),
+          find: cliCommand({
+            summary: "Find tools by keyword, in every app or one",
+            positionals: [{ name: "words", description: "Words to look for", required: true, variadic: true }],
+            options: { app: { type: "string", description: "Only look in this app" } },
+            async run({ positionals, options }, ctx) {
+              const chosen = options.app ? [usable(options.app, ctx.threadId)] : apps.list().filter((app) => apps.isOn(app.id, ctx.threadId));
+              const checked = await onEach(chosen, toolsOf);
+              const entries = checked.flatMap(({ app, result = [] }) => result.map((tool) => ({ app, tool, appName: `${app.id} ${app.name}` })));
+              const { matches, total } = search(entries, positionals.words, 15);
+              const lines = matches.map(
+                ({ app, tool }) =>
+                  `${app.id} ${tool.name}  [${reasonToAsk(tool, app.lookups) ? "asks the user" : "runs freely"}]\n  ${firstSentence(tool.description)}`,
+              );
+              if (total === 0) lines.push("No tools match. Try fewer or different words.");
+              if (total > matches.length) lines.push(`${total - matches.length} more. Add a word to narrow it.`);
+              for (const { app, error } of checked) if (error) lines.push(`Not searched: ${app.name}. ${error}`);
+              return out(lines.join("\n"));
+            },
+          }),
+          show: cliCommand({
+            summary: "Show what a tool does and the input it takes",
+            positionals: [appName, toolName],
+            async run({ positionals }, ctx) {
+              const app = usable(positionals.app, ctx.threadId);
+              const tool = await findTool(app, positionals.tool);
+              const reason = reasonToAsk(tool, app.lookups);
+              return out(
+                [
+                  `${app.id} ${tool.name}`,
+                  reason ? `Asks the user first: ${reason}` : "Runs freely",
+                  tool.description,
+                  `Input: ${JSON.stringify(tool.inputSchema ?? {}, null, 2)}`,
+                ].join("\n\n"),
+              );
+            },
+          }),
+          run: cliCommand({
+            summary: "Run a tool. Anything that isn't a reviewed lookup asks the user first",
+            positionals: [appName, toolName],
+            options: {
+              args: { type: "string", stdin: true, description: "The tool's input as a JSON object", placeholder: "json" },
+              why,
+              wait,
+              full,
+            },
+            async run({ positionals, options }, ctx) {
+              const args = parseArgs(options.args);
+              const app = usable(positionals.app, ctx.threadId);
+              const tool = await findTool(app, positionals.tool);
+              const problem = inputProblem(tool, args);
+              if (problem) throw new PluginCliError(problem, { hint: `See \`bb cli-manager show ${app.id} ${tool.name}\`.` });
+
+              const connection = connect(app);
+              const reason = reasonToAsk(tool, app.lookups);
+              if (!reason) {
+                const { status, text } = await connection.call(tool.name, args, CALL_TIMEOUT, ctx.signal);
+                return status === "ok" ? out(clip(text, options.full)) : { exitCode: 1, stderr: `${clip(text, options.full)}\n` };
+              }
+              const asked = needsUser(ctx.threadId, options.why, tool.name);
+              if (Buffer.byteLength(JSON.stringify(args)) > MAX_INPUT)
+                throw new PluginCliError("That input is too large to show the user in full, so it can't be approved. Split it up.");
+              const entry = approvals.ask(
+                { threadId: asked.threadId, appId: app.id, tool: tool.name, args },
+                app.name,
+                {
+                  heading: `Run this in ${app.name}?`,
+                  reason,
+                  why: asked.why,
+                  target: targetOf(app),
+                  action: tool.name,
+                  input: JSON.stringify(args, null, 2),
+                  description: clip(tool.description, false, 2_000),
+                },
+                () => connection.call(tool.name, args, CALL_TIMEOUT),
+              );
+              return await approvals.waitFor(entry, options.wait, ctx.signal, options.full);
+            },
+          }),
+          result: cliCommand({
+            summary: "Read the outcome of a request the user was asked about",
+            positionals: [{ name: "id", description: "Request id", required: true }],
+            options: { full },
+            async run({ positionals, options }) {
+              const request = approvals.read(positionals.id);
+              if (!request) throw new PluginCliError(`No request "${positionals.id}".`);
+              return report(request, options.full);
+            },
+          }),
+          "sign-in": cliCommand({
+            summary: "Get a sign-in link for the user",
+            positionals: [appName],
+            async run({ positionals }, ctx) {
+              const app = apps.get(positionals.app);
+              const link = signInLink(bbAddress(), app, ctx.threadId);
+              const works = await refreshTools(app).then(() => true, () => false);
+              return out(
+                works
+                  ? `${app.name} already works. No sign-in is needed. If a call says otherwise, give the user this link:\n${link}`
+                  : `Give the user this link. It doesn't expire:\n${link}\n\nEnd your turn. You will get a message in this thread once they are signed in.`,
+              );
+            },
+          }),
+          add: cliCommand({
+            summary: "Connect a new app that has an MCP address. Asks the user",
+            positionals: [
+              { name: "app", description: "A short name, such as paid-media", required: true },
+              { name: "url", description: "The app's https MCP address", required: true },
+            ],
+            options: { name: { type: "string", description: "The name the user sees. Defaults to the short name" }, why, wait },
+            async run({ positionals, options }, ctx) {
+              const added = { id: positionals.app, name: (options.name ?? positionals.app).trim(), url: positionals.url };
+              const stopIfWrong = () => {
+                const problem = apps.problemWith(added);
+                if (problem) throw new PluginCliError(problem);
+              };
+              stopIfWrong();
+              return await askAboutManager(
+                ctx,
+                options,
+                {
+                  tool: "add",
+                  args: added,
+                  heading: `Connect ${added.name}?`,
+                  reason: "Lets agents use a new app. Every tool in it will ask you first",
+                  target: MANAGER,
+                  action: `${added.name} (${added.id})`,
+                  input: added.url,
+                  description: "Saves the address. If the app needs a sign-in, you get a link next.",
+                },
+                () => {
+                  stopIfWrong(); // another request may have added it while the card was open
+                  apps.add(added);
+                  showChanges();
+                  return `${added.name} is connected. Next, run \`bb cli-manager sign-in ${added.id}\`.`;
+                },
+              );
+            },
+          }),
+          remove: cliCommand({
+            summary: "Sign out of an app and forget it. Asks the user",
+            positionals: [appName],
+            options: { why, wait },
+            async run({ positionals, options }, ctx) {
+              const app = apps.get(positionals.app);
+              return await askAboutManager(
+                ctx,
+                options,
+                {
+                  tool: "remove",
+                  args: { app: app.id },
+                  heading: `Disconnect ${app.name}?`,
+                  reason: "Agents lose access to this app until you sign in again",
+                  target: MANAGER,
+                  action: `${app.name} (${app.id})`,
+                  input: app.url,
+                  description: "Deletes the saved sign-in and your list of tools that run freely.",
+                },
+                () => {
+                  apps.remove(app.id);
+                  showChanges();
+                  return `${app.name} is disconnected and its saved sign-in is deleted.`;
+                },
+              );
+            },
+          }),
+          allow: cliCommand({
+            summary: "Let lookups run without asking, once the user agrees",
+            positionals: [appName, toolNames],
+            options: { why, wait },
+            async run({ positionals, options }, ctx) {
+              const app = apps.get(positionals.app);
+              const tools: Tool[] = [];
+              for (const name of new Set(positionals.tools)) tools.push(await findTool(app, name));
+              const marked = tools.filter(isMarked).map((tool) => tool.name);
+              if (marked.length > 0)
+                throw new PluginCliError(`${app.name} marks these as changing something, so they always ask: ${marked.join(", ")}`);
+              const names = tools.map((tool) => tool.name);
+              return await askAboutManager(
+                ctx,
+                options,
+                {
+                  tool: "allow",
+                  args: { app: app.id, tools: names },
+                  heading: `Stop asking you about ${names.length === 1 ? "this tool" : `these ${names.length} tools`}?`,
+                  reason: "From now on, any agent can run them without your OK",
+                  target: targetOf(app),
+                  action: "Run without asking",
+                  input: tools.map((tool) => `${tool.name}\n  ${firstSentence(tool.description)}`).join("\n"),
+                  description: "Only agree to tools that look things up. You can undo it later.",
+                },
+                () => {
+                  apps.setRules(app.id, names, true);
+                  return `These now run freely in ${app.name}: ${names.join(", ")}`;
+                },
+              );
+            },
+          }),
+          "ask-first": cliCommand({
+            summary: "Make tools ask the user again. Takes effect at once",
+            positionals: [appName, toolNames],
+            async run({ positionals }) {
+              const app = apps.get(positionals.app);
+              apps.setRules(app.id, positionals.tools, false);
+              return out(`These now ask the user first in ${app.name}: ${positionals.tools.join(", ")}`);
+            },
+          }),
+          "test-card": cliCommand({
+            summary: "Show the approval card without running anything",
+            options: { wait },
+            async run({ options }, ctx) {
+              return await askAboutManager(
+                ctx,
+                { ...options, why: "Checks that the card reaches you and that your answer gets back." },
+                {
+                  tool: "test-card",
+                  args: {},
+                  heading: "Does this card work?",
+                  reason: "This is only a test",
+                  target: MANAGER,
+                  action: "test-card",
+                  input: "{}",
+                  description: "Runs nothing in any app, whichever button you press.",
+                },
+                () => "The card works. Nothing was run in any app.",
+              );
+            },
+          }),
+        },
+      }),
+    );
+  };
+}
+
+const out = (text: string) => ({ exitCode: 0, stdout: `${text}\n` });
+const targetOf = (app: App) => `${app.name} · ${new URL(app.url).host}`;
+
+function fail(error: unknown): never {
+  throw new PluginCliError(messageOf(error));
+}
+
+/** Stops before a card that nobody would see, or that wouldn't say what it is for. */
+function needsUser(threadId: string | undefined, why: string | undefined, what: string): { threadId: string; why: string } {
+  if (!threadId) throw new PluginCliError(`${what} needs the user's OK, so it only runs from a BB thread, where they can see the card.`);
+  if (!why?.trim())
+    throw new PluginCliError(`${what} asks the user first. Add --why "<one plain sentence>" so they know what they are approving.`);
+  return { threadId, why: clip(why.trim(), false, 1_000) };
+}
+
+function parseArgs(text: string | undefined): Record<string, unknown> {
+  if (!text?.trim()) return {};
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    throw new PluginCliError(`--args is not valid JSON: ${messageOf(error)}`);
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new PluginCliError("--args must be a JSON object.");
+  return value as Record<string, unknown>;
+}

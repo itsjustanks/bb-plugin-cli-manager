@@ -1,0 +1,64 @@
+// @vitest-environment jsdom
+import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+import { fireEvent } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import type { ThreadApp } from "../lib/contract";
+
+const atlas: ThreadApp = {
+  id: "searchatlas",
+  name: "Search Atlas",
+  host: "mcp.searchatlas.com",
+  tools: 785,
+  on: true,
+  signInUrl: "https://bb.test/sign-in?app=searchatlas",
+};
+
+async function show(place: "card" | "info", app: ThreadApp, setOn = vi.fn((_change: unknown) => null)) {
+  let current = app;
+  const plugin = await loadPluginApp(() => import("../app"));
+  const slot = renderSlot(
+    (place === "card" ? plugin.threadContextItems[0]!.card! : plugin.threadInfoSections[0]!) as never,
+    { threadId: "thr_1", projectId: "p1", environment: null } as never,
+    {
+      rpc: {
+        apps: () => ({ apps: [current] }),
+        setOn: (change: { on: boolean }) => {
+          const result = setOn(change);
+          current = { ...current, on: change.on };
+          return result;
+        },
+      },
+    } as never,
+  );
+  await slot.findByText("Search Atlas");
+  return { slot, setOn };
+}
+
+test.each(["card", "info"] as const)("the %s section shows each app and switches it off for this chat", async (place) => {
+  const { slot, setOn } = await show(place, atlas);
+  expect(slot.getByText("785 tools")).toBeTruthy();
+  const toggle = slot.getByRole("switch", { name: "Use Search Atlas in this chat" });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(toggle);
+  await vi.waitFor(() => expect(setOn).toHaveBeenCalledWith({ threadId: "thr_1", app: "searchatlas", on: false }));
+  await vi.waitFor(() => expect(slot.getByRole("switch").getAttribute("aria-checked")).toBe("false"));
+  expect(slot.queryByText("785 tools")).toBeNull();
+  slot.lifecycle.unmount();
+});
+
+test("an app that needs a sign-in links to it", async () => {
+  const { slot } = await show("card", { ...atlas, tools: null });
+  expect(slot.getByRole("link", { name: "Sign in to Search Atlas" }).getAttribute("href")).toBe(atlas.signInUrl);
+  slot.lifecycle.unmount();
+});
+
+test("a switch that fails goes back and says so", async () => {
+  const refuse = vi.fn(() => {
+    throw new Error("no");
+  });
+  const { slot } = await show("card", atlas, refuse as never);
+  fireEvent.click(slot.getByRole("switch"));
+  expect((await slot.findByRole("alert")).textContent).toContain("Try again");
+  expect(slot.getByRole("switch").getAttribute("aria-checked")).toBe("true");
+  slot.lifecycle.unmount();
+});

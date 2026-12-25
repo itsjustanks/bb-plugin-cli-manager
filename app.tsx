@@ -1,0 +1,103 @@
+// The card that asks the user before an agent does anything beyond a reviewed
+// lookup, such as spending credits, contacting people or changing ads.
+import { useState } from "react";
+import { definePluginApp, experimental_THREAD_INFO_SECTION_GROUPS as SECTION_GROUPS } from "@get-bb/plugin-sdk/app";
+import type { PluginPendingInteractionProps } from "@get-bb/plugin-sdk/app";
+import { ThreadApps } from "@/components/thread-apps";
+import { Button } from "@/components/ui/button";
+import type { CardPayload } from "./lib/approvals";
+
+const CODE_URL = "/api/v1/plugins/cli-manager/http/approval-code";
+
+/** Only this card can get the code, and the server runs nothing without it. */
+async function approvalCode(requestId: string): Promise<string> {
+  const response = await fetch(CODE_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ requestId }),
+  });
+  const body = (await response.json().catch(() => ({}))) as { code?: string; error?: string };
+  if (!body.code) throw new Error(body.error ?? `BB answered ${response.status}.`);
+  return body.code;
+}
+
+function ApprovalCard({ interaction, submit, cancel }: PluginPendingInteractionProps) {
+  const { requestId, heading, reason, why, target, action, input, description } = interaction.payload as CardPayload;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function answer(send: () => Promise<unknown>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await send();
+    } catch (cause) {
+      setError(`Nothing was run. ${cause instanceof Error ? cause.message : String(cause)}`);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-label="CLI Manager approval" className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 text-sm text-foreground">
+      <header className="flex flex-col gap-1">
+        <h2 className="break-words font-medium">{heading}</h2>
+        <p className="text-muted-foreground">{reason}.</p>
+      </header>
+
+      <div>
+        <h3 className="text-xs text-muted-foreground">The agent says</h3>
+        <p className="whitespace-pre-wrap break-words">{why}</p>
+      </div>
+
+      <div>
+        <h3 className="text-xs text-muted-foreground">Exactly what will run</h3>
+        <p className="break-words text-xs text-muted-foreground">{target}</p>
+        <p className="break-all font-mono text-xs">{action}</p>
+        {input !== "{}" && (
+          <pre tabIndex={0} aria-label="Input" className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 font-mono text-xs">
+            {input}
+          </pre>
+        )}
+      </div>
+
+      <details>
+        <summary className="cursor-pointer text-xs text-muted-foreground">More about this</summary>
+        <p className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs">{description}</p>
+      </details>
+
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={() => void answer(async () => submit({ decision: "approve", code: await approvalCode(requestId) }))}
+        >
+          Approve once
+        </Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void answer(async () => cancel())}>
+          Don't run
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+export default definePluginApp((app) => {
+  app.slots.pendingInteraction({ id: "approval", component: ApprovalCard });
+  // Next to BB's own MCP connections, in the card beside the chat and in the Info tab.
+  const place = { id: "apps", group: SECTION_GROUPS.related, order: 31 };
+  app.slots.experimental_threadContextItem({
+    ...place,
+    title: "CLI Manager",
+    card: { section: ({ threadId }) => <ThreadApps threadId={threadId} place="card" /> },
+  });
+  app.slots.experimental_threadInfoSection({
+    ...place,
+    component: ({ threadId }) => <ThreadApps threadId={threadId} place="info" />,
+  });
+});
