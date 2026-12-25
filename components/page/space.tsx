@@ -67,7 +67,7 @@ export function Breakdown({ space, compact = false }: { space: Space; compact?: 
   );
 }
 
-function Comparison({ data }: { data: Overview }) {
+export function Comparison({ data }: { data: Overview }) {
   const measured = data.apps.filter((a) => a.loadTokens !== null);
   if (!measured.length)
     return (
@@ -106,12 +106,23 @@ function Comparison({ data }: { data: Overview }) {
   );
 }
 
-export function Verdict({ health, data, review }: { health: Health; data: Overview; review: () => void }) {
+export function Verdict({
+  health,
+  data,
+  review,
+  secondary,
+}: {
+  health: Health;
+  data: Overview;
+  review?: () => void;
+  secondary: boolean;
+}) {
   const navigate = useBbNavigate();
+  const Heading = secondary ? "h2" : "h1";
   const worst = health.chats[0];
   const candidate = data.mcp.find((item) => item.on && item.advice === "convert" && item.convert);
   const checked = health.chatsChecked;
-  const heading = worst ? verdict[worst.cause] : !checked ? "No chats to check yet" : "Chat space looks good";
+  const heading = worst ? verdict[worst.cause] : "Chat space looks good";
   return (
     <header className="grid items-center gap-5 rounded-xl border border-border bg-card p-5 @min-[42rem]:grid-cols-[1.15fr_1fr] @min-[42rem]:gap-7 @min-[42rem]:p-6">
       <div className="min-w-0 space-y-3">
@@ -127,16 +138,16 @@ export function Verdict({ health, data, review }: { health: Health; data: Overvi
             · {numberOf(checked, "chat")} checked · Last {numberOf(health.days, "day")}
           </span>
         </div>
-        <h1 className="text-balance text-2xl font-semibold leading-tight tracking-tight">{heading}</h1>
+        <Heading className="text-balance text-2xl font-semibold leading-tight tracking-tight">{heading}</Heading>
         {worst ? (
           <>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              <strong className="font-medium text-foreground">{worst.title}</strong> summarised its history {worst.burst} times
-              in 15 minutes. {advice[worst.cause]}
+              <strong className="font-medium text-foreground">{worst.title}</strong> summarised its history {worst.burst}{" "}
+              times in 15 minutes. {advice[worst.cause]}
             </p>
-            {worst.cause === "mcp" ? (
-              <Button size="sm" onClick={review}>
-                Review connections <Icon name="ArrowDown" aria-hidden />
+            {worst.cause === "mcp" && review ? (
+              <Button size="sm" onClick={() => review()}>
+                Review connections <Icon name="ChevronDown" aria-hidden />
               </Button>
             ) : (
               <Button asChild size="sm">
@@ -149,14 +160,12 @@ export function Verdict({ health, data, review }: { health: Health; data: Overvi
         ) : (
           <>
             <p className="leading-relaxed text-muted-foreground">
-              {!checked
-                ? "BB will flag chats that repeatedly shrink their history to make room."
-                : "No chat had to summarise its history three times in 15 minutes."}{" "}
+              No chat had to summarise its history three times in 15 minutes.{" "}
               {candidate && `${candidate.name} could still take up space if its tools load together.`}
             </p>
-            {candidate && (
-              <Button size="sm" onClick={review}>
-                Review connections <Icon name="ArrowDown" aria-hidden />
+            {candidate && review && (
+              <Button size="sm" onClick={() => review()}>
+                Review connections <Icon name="ChevronDown" aria-hidden />
               </Button>
             )}
           </>
@@ -177,7 +186,7 @@ export function Verdict({ health, data, review }: { health: Health; data: Overvi
   );
 }
 
-export function Chats({ health }: { health: Health }) {
+export function Chats({ health, first }: { health: Health; first: boolean }) {
   const navigate = useBbNavigate();
   const [expanded, setExpanded] = useState(false);
   const visible = expanded ? health.chats : health.chats.slice(0, 5);
@@ -205,11 +214,12 @@ export function Chats({ health }: { health: Health }) {
               </span>
             </summary>
             <div className="mt-3 space-y-3 border-t border-border pt-3">
-              {chat.space ? (
-                <Breakdown space={chat.space} compact />
-              ) : (
-                <p className="text-muted-foreground">No space reading available.</p>
-              )}
+              {!first &&
+                (chat.space ? (
+                  <Breakdown space={chat.space} compact />
+                ) : (
+                  <p className="text-muted-foreground">No space reading available.</p>
+                ))}
               <p>{advice[chat.cause]}</p>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span>
@@ -235,7 +245,7 @@ export function Chats({ health }: { health: Health }) {
               onClick={() => setExpanded(!expanded)}
             >
               {expanded ? "Show worst 5" : `Show all ${fmt(health.chats.length)}`}
-              <Icon name={expanded ? "ChevronUp" : "ChevronDown"} aria-hidden />
+              <Icon name="ChevronDown" className={expanded ? "rotate-180" : ""} aria-hidden />
             </Button>
           </div>
         )}

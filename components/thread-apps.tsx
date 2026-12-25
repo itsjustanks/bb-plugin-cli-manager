@@ -37,7 +37,7 @@ export function ThreadApps({ threadId, place }: { threadId: string; place: "card
   const row = (app: ThreadApp) => {
     const trailing = (
       <span className="relative z-10 flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-        {app.on ? <Status app={app} /> : <span>Off</span>}
+        {app.on ? <Status app={app} addKey={() => navigate.toPluginPanel("home")} /> : <span>Off</span>}
         <Switch
           checked={app.on}
           aria-label={`Use ${app.name} in this chat`}
@@ -107,13 +107,19 @@ export function ThreadApps({ threadId, place }: { threadId: string; place: "card
   );
 }
 
-function Status({ app }: { app: ThreadApp }) {
+function Status({ app, addKey }: { app: ThreadApp; addKey: () => void }) {
   if (app.tools !== null) return <span>{numberOf(app.tools, "tool")}</span>;
+  if (app.needsKey)
+    return (
+      <button type="button" aria-label={`Add a key for ${app.name}`} className={`${LINK} underline`} onClick={addKey}>
+        Add key
+      </button>
+    );
   return (
     <a
       href={app.signInUrl}
       target="_blank"
-      rel="noreferrer"
+      rel="noopener noreferrer"
       aria-label={`Sign in to ${app.name}`}
       className={`${LINK} underline`}
     >

@@ -31,3 +31,5 @@ export const useTool = (app: string, tool: string) => useRpcQuery({ contract: rp
 
 export const useHealth = () => useRpcQuery({ contract: rpcContract, method: "health", input: null });
 export const useOutside = () => useRpcQuery({ contract: rpcContract, method: "outside", input: null });
+
+export const useSavedKeys = () => useRpcQuery({ contract: rpcContract, method: "savedKeys", input: null });

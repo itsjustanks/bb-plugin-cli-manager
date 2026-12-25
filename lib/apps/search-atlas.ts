@@ -357,5 +357,7 @@ export const searchAtlas: BuiltInApp = {
   id: "searchatlas",
   name: "Search Atlas",
   url: "https://mcp.searchatlas.com/mcp/",
+  about: "Search rankings, keywords and ads",
+  example: "Which keywords does my site rank for, from Search Atlas?",
   lookups,
 };

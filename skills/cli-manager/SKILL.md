@@ -35,8 +35,8 @@ credits, contact people or change something, and any tool nobody has reviewed.
 
 ## Apps
 
-- `bb cli-manager sign-in <app>` gives you a link that doesn't expire. Give it to the user and end your turn. A message arrives when they are done.
-- `bb cli-manager add <short-name> <https address> --name "<Name>" --why "..."` connects an app that has an MCP address. The user approves it. Every tool in a new app asks first. An app that needs an API key has to be connected in BB's MCP connections, then converted.
+- `bb cli-manager sign-in <app>` gives you a link that doesn't expire. Give it to the user and end your turn. A message arrives when they are done. It also connects well-known apps that aren't here yet, such as `linear`, `notion` or `stripe`. An unknown name lists them all.
+- `bb cli-manager add <short-name> <https address> --name "<Name>" --why "..."` connects an app that has an MCP address. The user approves it. Every tool in a new app asks first. If the app needs an API key, the user pastes it on the CLI Manager page. Never ask for a key in the chat.
 - `bb cli-manager check` measures BB's MCP connections, and lists chats that keep running out of room with the cause. Use it when the user asks why a chat keeps compacting, or which connections to convert.
 - `bb cli-manager convert <connection> --why "..."` moves one of BB's MCP connections here, with the login it has. The user approves it. Only offer it when `check` says "convert": it doesn't help a chat whose conversation is what fills it.
 - `bb cli-manager allow <app> <tool>... --why "..."` asks the user to let lookups run freely. Read each tool with `show` first, and only offer ones that change nothing and cost nothing.

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { useBbNavigate } from "@get-bb/plugin-sdk/app";
+import { experimental_usePluginId, useBbNavigate } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import type { PageApp } from "@/lib/contract";
+import { AppForm } from "./app-form";
 import { SignIn, useChange } from "./shared";
 import { numberOf, fmt } from "./space";
 
@@ -22,7 +23,7 @@ export function AppName({ name, host }: { name: string; host: string }) {
           .toUpperCase()}
       </span>
       <div className="min-w-0">
-        <h3 className="font-medium">{name}</h3>
+        <h3 className="font-semibold">{name}</h3>
         <p className="text-xs text-muted-foreground">{host}</p>
       </div>
     </div>
@@ -45,8 +46,8 @@ export function Lookups({ app }: { app: PageApp }) {
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/60 px-3 py-2 text-xs">
         <p className="min-w-0 flex-auto basis-52">
-          {app.name} says {numberOf(app.lookupsToAllow, "tool")} {app.lookupsToAllow === 1 ? "only looks" : "only look"} things
-          up. Let {app.lookupsToAllow === 1 ? "it" : "them"} run without asking in every chat?
+          {app.name} says {numberOf(app.lookupsToAllow, "tool")} {app.lookupsToAllow === 1 ? "only looks" : "only look"}{" "}
+          things up. Let {app.lookupsToAllow === 1 ? "it" : "them"} run without asking in every chat?
         </p>
         <Button
           size="sm"
@@ -63,13 +64,60 @@ export function Lookups({ app }: { app: PageApp }) {
   );
 }
 
+function Example({ app, prompt, added }: { app: PageApp; prompt: string; added: boolean }) {
+  const navigate = useBbNavigate();
+  const preference = `${experimental_usePluginId()}:hide-example:${app.id}`;
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return !added && localStorage.getItem(preference) === "yes";
+    } catch {
+      return false;
+    }
+  });
+  if (hidden) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+      <p className="min-w-0 flex-auto basis-60 leading-relaxed">
+        <span className="block text-xs font-medium text-muted-foreground">Try it</span>“{prompt}”
+      </p>
+      <div className="flex items-center gap-1">
+        <Button
+          size="sm"
+          variant={added ? "default" : "outline"}
+          onClick={() => navigate.toCompose({ initialPrompt: prompt, focusPrompt: true })}
+        >
+          Draft in new chat <Icon name="ArrowRight" aria-hidden />
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="px-2"
+          aria-label={`Dismiss ${app.name} example`}
+          onClick={() => {
+            setHidden(true);
+            try {
+              localStorage.setItem(preference, "yes");
+            } catch {
+              // Dismiss for this visit when storage is unavailable.
+            }
+          }}
+        >
+          <Icon name="X" aria-hidden />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function AppRow({
   app,
   added,
+  tried,
   onRemoved,
 }: {
   app: PageApp;
   added: boolean;
+  tried: boolean;
   onRemoved: (name: string, undo: boolean) => void;
 }) {
   const navigate = useBbNavigate();
@@ -81,6 +129,26 @@ export function AppRow({
   const cancel = useRef<HTMLButtonElement>(null);
   const { tools, problem } = app;
   const bb = app.login === "bb";
+  const keyed = app.login === "key";
+  const canKey = !bb && !app.builtIn;
+  const needsKey = canKey && app.needsKey && !keyed;
+  const [editing, setEditing] = useState(false);
+  const [updated, setUpdated] = useState(false);
+  const signedOut = !tools && !problem && !bb && !keyed && !needsKey;
+  const login = bb
+    ? "BB login"
+    : needsKey
+      ? "Needs key"
+      : !keyed
+        ? "App sign-in"
+        : app.savedKey
+          ? `Key from Env Catalog: ${app.savedKey}`
+          : "Key";
+  function toggleManage() {
+    setManage(!manage);
+    setConfirm(false);
+    setEditing(false);
+  }
   useEffect(() => {
     if (added) section.current?.focus();
   }, [added]);
@@ -95,7 +163,7 @@ export function AppRow({
       disabled={change.busy}
       onClick={() => void change.run({ do: "move-back", app: app.id }, () => onRemoved(app.name, true))}
     >
-      <Icon name="ArrowTurnBackward" aria-hidden /> Undo conversion
+      Undo conversion
     </Button>
   );
   return (
@@ -103,7 +171,7 @@ export function AppRow({
       tabIndex={-1}
       aria-label={app.name}
       ref={section}
-      className="space-y-3 rounded-md py-4 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-card"
+      className="space-y-3 rounded-lg p-4 outline-none focus-visible:ring-1 focus-visible:ring-ring"
     >
       {added && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -129,71 +197,90 @@ export function AppRow({
               </span>
             </p>
           ) : (
-            !problem && (
+            !problem &&
+            !needsKey && (
               <p role="status">
-                {bb ? "Tool list unavailable" : added ? "Sign in to finish connecting this app." : "Needs sign-in"}
+                {bb || keyed ? "Tool list unavailable" : added ? "Sign in to finish connecting this app." : "Needs sign-in"}
               </p>
             )
           )}
           <button
-            className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-sm text-left text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             aria-expanded={manage}
-            onClick={() => {
-              setManage(!manage);
-              setConfirm(false);
-            }}
+            onClick={toggleManage}
           >
             <Icon name="Lock" aria-hidden className="size-3.5" />
-            {bb ? "BB login" : "App sign-in"}
-            <Icon name={manage ? "ChevronUp" : "ChevronDown"} className="size-3.5" aria-hidden />
+            {login}
+            <Icon name="ChevronDown" className={manage ? "size-3.5 rotate-180" : "size-3.5"} aria-hidden />
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-1">
           {tools && (
-            <Button size="sm" variant="outline" onClick={() => navigate.toPluginPanel("home", { subPath: `apps/${app.id}` })}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => navigate.toPluginPanel("home", { subPath: `apps/${app.id}` })}
+            >
               View tools <span className="sr-only">for {app.name}</span>
               <Icon name="ChevronRight" aria-hidden />
             </Button>
           )}
-          {!tools && !problem && !bb && <SignIn app={app} />}
+          {signedOut && <SignIn app={app} />}
           <Button
             variant="ghost"
             size="sm"
             className="px-1.5"
             aria-label={`Manage ${app.name}`}
             aria-expanded={manage}
-            onClick={() => {
-              setManage(!manage);
-              setConfirm(false);
-            }}
+            onClick={toggleManage}
           >
             <Icon name="MoreHorizontal" aria-hidden />
           </Button>
         </div>
       </div>
+      {needsKey && <p role="status">{app.name} doesn’t offer a sign-in here. Add its key.</p>}
       {problem && (
         <p role="alert" className="text-xs text-destructive">
           {problem}
         </p>
       )}
-      {(manage || problem || !tools) && (
+      {(manage || problem || !tools || needsKey) && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          {manage && (
+          {manage && !needsKey && (
             <p className="w-full text-muted-foreground">
               {bb
                 ? "BB keeps the login and lends CLI Manager a one-hour pass. CLI Manager never sees the key. Undo restores the old project settings and removes this app here."
-                : "CLI Manager connects directly to the app. If it needs a login, you sign in on the app’s own page and BB stores the login encrypted."}
+                : keyed
+                  ? app.savedKey
+                    ? "BB reads this key from Env Catalog each time."
+                    : "BB stores your key encrypted on your BB server."
+                  : "CLI Manager connects directly to the app. If it needs a login, you sign in on the app’s own page and BB stores the login encrypted."}
             </p>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={change.busy}
-            onClick={() => void change.run({ do: "refresh", app: app.id })}
-          >
-            <Icon name="ArrowReloadHorizontal" aria-hidden />
-            {change.busy && !confirm ? "Working…" : "Check again"}
-          </Button>
+          {canKey && (needsKey || keyed || signedOut || problem) && (
+            <Button
+              variant={needsKey || (keyed && problem) ? "default" : "ghost"}
+              size="sm"
+              aria-expanded={editing}
+              onClick={() => {
+                setEditing(!editing);
+                setConfirm(false);
+                setUpdated(false);
+              }}
+            >
+              {editing ? "Cancel" : keyed ? "Replace key" : needsKey || problem ? "Add key" : "Use a key instead"}
+            </Button>
+          )}
+          {!needsKey && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={change.busy}
+              onClick={() => void change.run({ do: "refresh", app: app.id })}
+            >
+              {change.busy && !confirm ? "Working…" : "Check again"}
+            </Button>
+          )}
           {bb && !added && undo}
           {!bb && (tools || !app.builtIn) && (
             <Button
@@ -201,7 +288,10 @@ export function AppRow({
               size="sm"
               ref={disconnect}
               disabled={change.busy}
-              onClick={() => setConfirm(!confirm)}
+              onClick={() => {
+                setConfirm(!confirm);
+                setEditing(false);
+              }}
               aria-expanded={confirm}
             >
               Disconnect
@@ -209,9 +299,26 @@ export function AppRow({
           )}
         </div>
       )}
+      {editing && canKey && (
+        <AppForm
+          app={app}
+          onDone={() => {
+            setEditing(false);
+            setUpdated(true);
+            section.current?.focus();
+          }}
+        />
+      )}
+      {updated && (
+        <p role="status" className="text-xs">
+          Key updated for {app.name}.
+        </p>
+      )}
       {confirm && (
         <div role="group" aria-label={`Disconnect ${app.name}?`} className="space-y-2 rounded-md bg-muted p-3">
-          <p>Disconnect {app.name}? CLI Manager will forget its sign-in and your tool rules for all chats.</p>
+          <p>
+            Disconnect {app.name}? CLI Manager will forget its {keyed ? "key" : "sign-in"} and your tool rules for all chats.
+          </p>
           <div className="flex flex-wrap gap-2">
             <Button
               ref={cancel}
@@ -251,7 +358,10 @@ export function AppRow({
           <McpSettings />
         </div>
       )}
-      <Lookups app={app} />
+      {app.example && !problem && !needsKey && !!tools?.total && (added || !tried) && (
+        <Example prompt={app.example} app={app} added={added} />
+      )}
+      {!needsKey && !problem && <Lookups app={app} />}
     </section>
   );
 }

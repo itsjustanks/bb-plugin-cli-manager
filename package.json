@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-cli-manager",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Turns your apps' MCP connections into one command for BB agents, and asks you before anything risky.",
   "license": "MIT",
   "author": "itsjustanks",

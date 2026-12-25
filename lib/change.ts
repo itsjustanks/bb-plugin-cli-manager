@@ -2,6 +2,14 @@ import { z } from "zod";
 
 export const CHANGE_URL = "/api/v1/plugins/cli-manager/http/change";
 
+const key = z.union([
+  z.object({ value: z.string(), header: z.string().nullable() }).strict(),
+  /** One of the names from `savedKeys`. */
+  z.object({ saved: z.string(), header: z.string().nullable() }).strict(),
+]);
+/** A key the user pasted, or the name of one in Env Catalog. `header` is null for the usual `Authorization: Bearer`. */
+export type NewKey = z.infer<typeof key>;
+
 /**
  * What the user can change on the CLI Manager page. These go through a route that
  * only answers the user's own screen, since each one gives agents more or takes
@@ -10,7 +18,9 @@ export const CHANGE_URL = "/api/v1/plugins/cli-manager/http/change";
 export const changeSchema = z.discriminatedUnion("do", [
   // Tells a new install which address the user opens BB at. It never replaces one that is set.
   z.object({ do: z.literal("remember-address") }).strict(),
-  z.object({ do: z.literal("add"), name: z.string(), url: z.string() }).strict(),
+  z.object({ do: z.literal("add"), name: z.string(), url: z.string(), key: key.optional() }).strict(),
+  // Gives an app a key, or another one. Refused when the app doesn't accept it, and then nothing changes.
+  z.object({ do: z.literal("set-key"), app: z.string(), key }).strict(),
   z.object({ do: z.literal("remove"), app: z.string() }).strict(),
   z.object({ do: z.literal("refresh"), app: z.string() }).strict(),
   z.object({ do: z.literal("rule"), app: z.string(), tool: z.string(), free: z.boolean() }).strict(),

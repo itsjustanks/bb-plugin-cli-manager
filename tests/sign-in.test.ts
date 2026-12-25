@@ -86,8 +86,9 @@ async function setup(lifetime = 3600, isOpen = false) {
   const callback = (query: string) => harness.behavior.fetchHttp("GET", `/oauth/callback?${query}`, {} as never) as Promise<Response>;
   const open = (search: string) => harness.behavior.fetchHttp("GET", `/sign-in${search}`, {} as never) as Promise<Response>;
   const messages = () => JSON.stringify(harness.inspection.sdk.callsTo("threads.send"));
+  /** Undefined when the app isn't there, and null when it needs a sign-in. */
   const toolCount = async () =>
-    ((await harness.behavior.callRpc("apps", { threadId: "thr_1" })) as { apps: Array<{ tools: number | null }> }).apps[0]!.tools;
+    ((await harness.behavior.callRpc("apps", { threadId: "thr_1" })) as { apps: Array<{ tools: number | null }> }).apps[0]?.tools;
   return { atlas, run, open, callback, messages, toolCount };
 }
 type World = Awaited<ReturnType<typeof setup>>;
@@ -105,8 +106,10 @@ async function signIn(world: World) {
   expect(sent.status).toBe(302);
   const address = new URL(sent.headers.get("location")!);
   expect(address.searchParams.get("redirect_uri")).toBe(`https://bb.test${CALLBACK_PATH}`);
-  const page = await world.callback(`code=abc&state=${address.searchParams.get("state")}`);
-  expect(await page.text()).toContain("Signed in to Search Atlas");
+  const page = await (await world.callback(`code=abc&state=${address.searchParams.get("state")}`)).text();
+  expect(page).toContain("Signed in to Search Atlas");
+  expect(page).toContain("1 tool is ready"); // so it really worked
+  expect(page).toContain("Which keywords does my site rank for");
   await vi.waitFor(() => expect(world.messages()).toContain("signed in. 1 tools"), { timeout: 10_000 });
 }
 
@@ -149,9 +152,26 @@ test("a link for an app that is gone says so", async () => {
   expect((await world.open("?app=nope")).status).toBe(404);
 });
 
-test("the section offers a sign-in until there is one, and again if it stops working", async () => {
+test("a well-known app is added once its sign-in is done, and not before", async () => {
   const world = await setup();
-  expect(await world.toolCount()).toBeNull();
+  const sent = await world.open("?new=linear");
+  expect(sent.status).toBe(302);
+  expect(await world.toolCount()).toBeUndefined();
+
+  const refused = await world.callback("error=access_denied&state=x");
+  expect(await refused.text()).toContain("Linear didn’t sign you in");
+  expect(await world.toolCount()).toBeUndefined();
+
+  const again = new URL((await world.open("?new=linear")).headers.get("location")!);
+  const page = await (await world.callback(`code=abc&state=${again.searchParams.get("state")}`)).text();
+  expect(page).toContain("Signed in to Linear");
+  expect(page).toContain("open Linear issues");
+  expect(await world.toolCount()).toBe(1);
+});
+
+test("the section offers a sign-in once it stops working, and nothing before the first one", async () => {
+  const world = await setup();
+  expect(await world.toolCount()).toBeUndefined();
   await signIn(world);
   expect(await world.toolCount()).toBe(1);
   world.atlas.signEveryoneOut();

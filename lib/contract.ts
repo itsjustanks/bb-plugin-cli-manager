@@ -7,6 +7,8 @@ const threadApp = z.object({
   host: z.string(),
   /** How many tools it has, or null when the user has to sign in first. */
   tools: z.number().nullable(),
+  /** It turned a sign-in down, so the user has to give it a key on the CLI Manager page. */
+  needsKey: z.boolean(),
   /** Whether agents in this thread may use it. */
   on: z.boolean(),
   signInUrl: z.string(),
@@ -24,8 +26,14 @@ const pageApp = z.object({
   loadTokens: z.number().nullable(),
   /** Why it can't be reached, when a sign-in would not fix it. */
   problem: z.string().nullable(),
-  /** `bb`: it was converted, and uses the login BB's MCP connections already hold. `own`: it signed in here. */
-  login: z.enum(["own", "bb"]),
+  /** `bb`: it was converted, and uses the login BB's MCP connections already hold. `key`: it uses a key. `own`: it signs in here. */
+  login: z.enum(["own", "bb", "key"]),
+  /** Where the key comes from: its name in Env Catalog, or null when it is kept here or there is none. */
+  savedKey: z.string().nullable(),
+  /** It turned a sign-in down, so the user has to give it a key. */
+  needsKey: z.boolean(),
+  /** A first request to try, for the apps CLI Manager knows. It only looks something up. */
+  example: z.string().nullable(),
   /** Tools that ask now, but that the app itself says only look things up. */
   lookupsToAllow: z.number(),
   /** Ships with the plugin, so disconnecting only signs out. */
@@ -35,6 +43,21 @@ const pageApp = z.object({
   signInUrl: z.string(),
 });
 export type PageApp = z.infer<typeof pageApp>;
+
+/** A well-known app the user can connect by name. It appears among `apps` once the sign-in is done. */
+const directoryApp = z.object({
+  id: z.string(),
+  name: z.string(),
+  host: z.string(),
+  about: z.string(),
+  signInUrl: z.string(),
+  /** BB's MCP connections have it already, so it can be converted instead. */
+  inBb: z.boolean(),
+});
+export type DirectoryApp = z.infer<typeof directoryApp>;
+
+const savedKey = z.object({ name: z.string(), service: z.string().nullable() });
+export type SavedKey = z.infer<typeof savedKey>;
 
 const mcpConnection = z.object({
   id: z.string(),
@@ -94,7 +117,7 @@ const outsideConnection = z.object({
   path: z.string(),
   url: z.string(),
   host: z.string(),
-  /** `ready`: it can be added here. `key`: it uses a key, so it has to go through BB's MCP connections first. `added`: it is here already. */
+  /** `ready`: it can be added here. `key`: it can too, with its key. `added`: it is here already. */
   state: z.enum(["ready", "key", "added"]),
   /** What to run on that machine to remove the original. */
   remove: z.string().nullable(),
@@ -123,7 +146,13 @@ export type PastRequest = z.infer<typeof pastRequest>;
 const overview = z.object({
   /** False until BB knows which address the user opens it at, which signing in needs. */
   knowsAddress: z.boolean(),
+  /** The apps the user has. Empty for somebody new. */
   apps: z.array(pageApp),
+  directory: z.array(directoryApp),
+  /** Names people will look for, of apps that only let in clients they approved. */
+  approvedOnly: z.array(z.string()),
+  /** False when BB's MCP connections are switched off, as they are for most people. */
+  hasBbConnections: z.boolean(),
   /** BB's MCP connections that are not in CLI Manager yet, the ones worth converting first. */
   mcp: z.array(mcpConnection),
   /** Commands already installed on the BB server, which agents use directly. */
@@ -161,6 +190,8 @@ export const rpcContract = {
   chat: { input: z.object({ threadId: z.string() }).strict(), output: chatHealth.nullable() },
   /** Connections in the agents' own settings, on every machine that is online. Slower, so only read it when asked. */
   outside: { input: z.null(), output: z.object({ machines: z.array(machineSettings) }) },
+  /** Names of the keys in the Env Catalog plugin, never their values. Null without that plugin. */
+  savedKeys: { input: z.null(), output: z.object({ keys: z.array(savedKey).nullable() }) },
   tools: { input: z.object({ app: z.string() }).strict(), output: z.object({ tools: z.array(pageTool) }) },
   tool: { input: z.object({ app: z.string(), tool: z.string() }).strict(), output: toolDetail },
 } satisfies PluginRpcContract;

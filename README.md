@@ -11,11 +11,18 @@ guide that replaces them takes under 800. The page shows the figures for your ow
 ## Install
 
 ```sh
-bb plugin install 'git:https://github.com/itsjustanks/bb-plugin-cli-manager.git@>=0.2.0 <1.0.0'
+bb plugin install 'git:https://github.com/itsjustanks/bb-plugin-cli-manager.git@>=0.3.0 <1.0.0'
 ```
 
-Then open **CLI Manager** in BB's sidebar and connect an app. Search Atlas is
-built in. For others, pick one of BB's MCP connections or enter an MCP address.
+Then open **CLI Manager** in BB's sidebar and connect an app. You never type a
+command yourself: agents do that.
+
+1. Pick an app by name, such as Notion, Linear or Stripe, and press **Connect**.
+2. Sign in on the app's own page. It opens in a new tab.
+3. Try the example the page offers, or ask an agent anything about the app.
+
+For an app that isn't listed, enter its MCP address, and its key if it uses one.
+You can also convert one of BB's MCP connections.
 
 The plugin runs with full access to your BB server, as every BB plugin does.
 
@@ -64,6 +71,14 @@ in to is added as a new app instead, and you sign in to it here.
   Manager never sees the login, so there is nothing to sign in to again.
 - **An app you added** has you sign in once, on the app's own page. That login is
   stored encrypted on your BB server, in a folder of its own.
+- **An app with a key** takes the key you paste on the page. CLI Manager tries it
+  first and saves nothing if the app turns it down. It is stored encrypted, sent
+  only to that app, and never shown to agents. Only you can add one, on the page.
+- **A key in Env Catalog** can be picked by name, if you use that plugin. CLI
+  Manager reads it each time and keeps no copy, so a key you change there works
+  here too. Protected entries can't be used. Agents can read ordinary Env Catalog
+  entries themselves, and could then skip the card, so paste a key that can spend
+  money here instead.
 
 ## Chats that run out of room
 
@@ -100,7 +115,8 @@ not a lock like the approval card.
 
 ## Limits
 
-- An app you add by address needs https, and a sign-in page or no login. For one that needs a key, connect it in BB's MCP connections, then convert it.
+- An app you add by address needs https, and a sign-in page, a key or no login.
+- Some apps, such as Slack, Figma and HubSpot, only let in clients they have approved, so signing in to them from here fails. The page says which ones it knows.
 - The page also lists connections in the agents' own settings on each machine, such as Claude's and Codex's. It can add those here, but not switch the originals off. It shows the command that does.
 - One sign-in at a time. A new link ends the last one.
 
@@ -115,7 +131,9 @@ not a lock like the approval card.
 - `lib/from-user.ts`: tells the user's browser from an agent
 - `lib/app-store.ts`, `lib/apps/`: the connected apps and what runs freely in each
 - `lib/gate.ts`: why a tool asks
-- `lib/sign-in.ts`: signing in through BB
+- `lib/sign-in.ts`, `lib/sign-in-page.ts`: signing in through BB, and the page it ends on
+- `lib/directory.ts`: the apps you can pick by name
+- `lib/app-key.ts`, `lib/env-catalog.ts`: apps that use a key
 - `lib/bb-mcp.ts`, `lib/convert.ts`: BB's own MCP connections, what to do about each, and moving them here and back
 - `lib/chat-health.ts`: which chats keep running out of room, and why
 - `lib/connection.ts`, `worker.mjs`: runs mcporter, one process per job, one private folder per app

@@ -2,17 +2,21 @@ import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { cliCommand, defineCli, experimental_PluginRpcRefusal as RpcRefusal, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
-import { createAppStore, MANAGER_ID, type App, type BuiltInApp } from "./app-store";
+import { createKeyStore, headerValue, KEY_VARIABLE, keyProblem } from "./app-key";
+import { createAppStore, MANAGER_ID, type App, type AppAddress, type BuiltInApp } from "./app-store";
 import { askBbForPass, createBbMcp, type AskForPass } from "./bb-mcp";
 import { createApprovals, report, type CardText } from "./approvals";
+import type { NewKey } from "./change";
 import { createChatHealth } from "./chat-health";
-import { connectTo, type CallOutcome, type ServerDefinition } from "./connection";
+import { ConnectionError, connectTo, type CallOutcome, type ServerDefinition } from "./connection";
 import { rpcContract, type ChatHealth } from "./contract";
-import { createConverter } from "./convert";
+import { createConverter, sameAddress } from "./convert";
+import { APPROVED_ONLY, DIRECTORY } from "./directory";
+import { createEnvCatalog } from "./env-catalog";
 import { readJson, writePrivate } from "./files";
 import { inputProblem, isMarked, reasonToAsk, search, type Tool } from "./gate";
 import { servePage } from "./page";
-import { serveSignIn, signInLink } from "./sign-in";
+import { PAGE_PATH, serveSignIn, signInLink } from "./sign-in";
 import { clip, firstSentence, messageOf } from "./text";
 
 const DAY = 24 * 60 * 60_000;
@@ -66,18 +70,28 @@ export function createPlugin(
     const showChanges = () => bb.rpc.experimental_invalidateAll();
     /** Why each app that can't be reached can't be, when a sign-in would not fix it. */
     const problems = new Map<string, string>();
+    /** Apps that turned a sign-in down. */
+    const keyNeeded = new Set<string>();
     const apps = createAppStore(directory, builtIn);
     const mcp = createBbMcp(bb, { askForPass: forTests.askForPass ?? askBbForPass, onChange: showChanges, signal });
     const converter = createConverter({ mcp, apps, refreshTools: (app) => refreshTools(app) });
     const health = createChatHealth(bb, showChanges);
     const approvals = createApprovals(bb, { directory: join(directory, "requests"), signal, tell, onChange: () => showChanges() });
+    const keys = createKeyStore(apps.folder, vaultPassword);
+    const envCatalog = createEnvCatalog(bb);
+    const secretsFor = async (app: App): Promise<Record<string, string>> => {
+      if (app.through) return await mcp.pass();
+      if (!app.key) return {};
+      const value = await (app.key.saved ? envCatalog.read(app.key.saved) : keys.read(app.id));
+      return { [KEY_VARIABLE]: headerValue(app.key, value) };
+    };
     const connect = (app: App) =>
       connectTo({
         app,
         home: join(apps.folder(app.id), "mcporter"),
         server: app.through ? (forTests.bbServer ?? mcp.server)(app.through.slug) : serverFor(app, bbAddress()),
         vaultPassword,
-        secrets: async () => (app.through ? await mcp.pass() : {}),
+        secrets: () => secretsFor(app),
         signal,
         onProblem: ({ signedOut, text }) => {
           if (signedOut) rmSync(listFile(app), { force: true }); // so the screens offer a sign-in
@@ -85,6 +99,42 @@ export function createPlugin(
           showChanges();
         },
       });
+
+    const exampleFor = (app: App) => app.example ?? DIRECTORY.find(({ url }) => sameAddress(url, app.url))?.example ?? null;
+
+    /** Connects an app with a key, or changes its key. The app has to accept it first. */
+    async function useKey(address: AppAddress, given: NewKey): Promise<void> {
+      const key = { header: given.header?.trim() || null, saved: "saved" in given ? given.saved : null };
+      const value = "saved" in given ? await envCatalog.read(given.saved) : given.value.trim();
+      const problem = keyProblem(value, key.header);
+      if (problem) throw new Error(problem);
+      const app: App = { ...address, key, builtIn: false, lookups: new Set() };
+      const isNew = !apps.list().some(({ id }) => id === app.id);
+      const home = join(apps.folder(app.id), "key-check");
+      try {
+        const tools = await connectTo({
+          app,
+          home,
+          server: serverFor(app, bbAddress()),
+          vaultPassword,
+          secrets: async () => ({ [KEY_VARIABLE]: headerValue(key, value) }),
+          signal,
+          onProblem: () => {},
+        }).listTools();
+        if (key.saved) keys.forget(app.id);
+        else await keys.save(app.id, value);
+        if (isNew) apps.add({ id: app.id, name: app.name, url: app.url, key });
+        else apps.setKey(app.id, key);
+        rmSync(join(apps.folder(app.id), "mcporter"), { recursive: true, force: true }); // an old sign-in
+        saveTools(app, tools);
+      } catch (error) {
+        if (isNew) apps.remove(app.id);
+        if (error instanceof ConnectionError && error.signedOut) throw new Error(`${app.name} didn't accept that key. Nothing was saved.`);
+        throw error;
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    }
 
     // ---- the screens -------------------------------------------------------
 
@@ -95,7 +145,15 @@ export function createPlugin(
       savedTools: (app) => savedTools(app)?.tools ?? null,
       refreshTools,
       problemWith: (app) => problems.get(app.id) ?? null,
-      signInUrl: (app) => signInLink(bbAddress(), app, undefined),
+      forget(id) {
+        apps.remove(id);
+        problems.delete(id);
+        keyNeeded.delete(id);
+      },
+      needsKey: (app) => keyNeeded.has(app.id),
+      exampleFor,
+      useKey,
+      signInUrl: (target) => signInLink(bbAddress(), target, undefined),
       knowsAddress: () => Boolean(knownAddress),
       rememberAddress: async (address) => {
         await settings.experimental_set({ bbAddress: address });
@@ -109,17 +167,19 @@ export function createPlugin(
       health: () => health.all(),
       chat: ({ threadId }) => health.ofChat(threadId).catch(() => null),
       outside: async () => ({ machines: await converter.outside() }),
+      savedKeys: async () => ({ keys: await envCatalog.names() }),
       tools: ({ app }) => ({ tools: page.tools(app) }),
       tool: ({ app, tool }) => page.tool(app, tool),
       // Only reads what is saved, so opening a chat never waits for an app.
       apps: ({ threadId }) => ({
-        apps: apps.list().map((app) => ({
+        apps: apps.list().filter((app) => apps.isTheirs(app)).map((app) => ({
           id: app.id,
           name: app.name,
           host: new URL(app.url).host,
           tools: savedTools(app)?.tools.length ?? null,
+          needsKey: keyNeeded.has(app.id),
           on: apps.isOn(app.id, threadId),
-          signInUrl: signInLink(bbAddress(), app, threadId),
+          signInUrl: signInLink(bbAddress(), { app: app.id }, threadId),
         })),
       }),
       setOn({ threadId, app: id, on }) {
@@ -165,14 +225,38 @@ export function createPlugin(
     const saveTools = (app: App, tools: Tool[]): Tool[] => {
       writePrivate(listFile(app), { fetchedAt: Date.now(), tools });
       problems.delete(app.id);
+      keyNeeded.delete(app.id);
+      if (app.builtIn) apps.markUsed(app.id);
       showChanges();
       return tools;
     };
+    for (const app of apps.list()) if (app.builtIn && savedTools(app)) apps.markUsed(app.id); // from before 0.3.0
+
+    /** A directory app, ready to sign in to. It isn't saved until that worked. */
+    function fromDirectory(id: string | null): App | undefined {
+      const entry = DIRECTORY.find((app) => app.id === id);
+      if (!entry) return undefined;
+      const existing = apps.list().find((app) => !app.through && sameAddress(app.url, entry.url));
+      return existing ?? { ...converter.addressFor(entry.name, entry.url, entry.id), builtIn: false, lookups: new Set() };
+    }
     serveSignIn(bb, {
       signal,
-      findApp: (id) => apps.list().find((app) => app.id === id),
+      find: (target) => (target.new ? fromDirectory(target.new) : apps.list().find((app) => app.id === target.app)),
+      exampleFor,
       connect,
-      onTools: saveTools,
+      onTools(app, tools) {
+        if (!apps.list().some(({ id }) => id === app.id)) {
+          const problem = apps.problemWith(app);
+          if (problem) throw new Error(problem);
+          apps.add({ id: app.id, name: app.name, url: app.url });
+        }
+        saveTools(app, tools);
+      },
+      onNoSignIn(app) {
+        keyNeeded.add(app.id);
+        problems.delete(app.id); // the page says what to do, not how the sign-in failed
+        showChanges();
+      },
       tell,
     });
     const refreshing = new Map<string, Promise<Tool[]>>();
@@ -352,12 +436,15 @@ export function createPlugin(
             },
           }),
           "sign-in": cliCommand({
-            summary: "Get a sign-in link for the user",
+            summary: "Get a sign-in link for the user. Also connects a well-known app, such as linear or notion",
             positionals: [appName],
             async run({ positionals }, ctx) {
-              const app = apps.get(positionals.app);
-              const link = signInLink(bbAddress(), app, ctx.threadId);
-              const works = await refreshTools(app).then(() => true, () => false);
+              const isConnected = apps.list().some(({ id }) => id === positionals.app);
+              const app = isConnected ? apps.get(positionals.app) : fromDirectory(positionals.app);
+              if (!app) throw new PluginCliError(`There is no app "${positionals.app}".`, { hint: directoryHint(positionals.app) });
+              const target = isConnected ? { app: app.id } : { new: positionals.app };
+              const link = signInLink(bbAddress(), target, ctx.threadId);
+              const works = isConnected && (await refreshTools(app).then(() => true, () => false));
               return out(
                 works
                   ? `${app.name} already works. No sign-in is needed. If a call says otherwise, give the user this link:\n${link}`
@@ -396,7 +483,7 @@ export function createPlugin(
                   stopIfWrong(); // another request may have added it while the card was open
                   apps.add(added);
                   showChanges();
-                  return `${added.name} is connected. Next, run \`bb cli-manager sign-in ${added.id}\`.`;
+                  return `${added.name} is connected. Next, run \`bb cli-manager sign-in ${added.id}\`. If ${added.name} gave the user a key instead, they paste it at ${bbAddress()}${PAGE_PATH}. Never ask for it in the chat.`;
                 },
               );
             },
@@ -556,6 +643,14 @@ export function createPlugin(
 }
 
 const out = (text: string) => ({ exitCode: 0, stdout: `${text}\n` });
+
+function directoryHint(wanted: string): string {
+  const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const refused = APPROVED_ONLY.find((name) => plain(name) === plain(wanted));
+  return refused
+    ? `${refused} only lets in apps it has approved, so CLI Manager can't sign in to it.`
+    : `Ready to connect by name: ${DIRECTORY.map(({ id }) => id).join(", ")}. For another app, use \`bb cli-manager add\`.`;
+}
 
 const CAUSES: Record<ChatHealth["cause"], string> = {
   mcp: "Loaded MCP tools take much of the space",

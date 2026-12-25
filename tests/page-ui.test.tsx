@@ -2,8 +2,9 @@
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { signInPage } from "../lib/sign-in-page";
 import { CHANGE_URL } from "../lib/change";
-import type { Health, McpConnection, Overview, PageApp, PageTool, PastRequest } from "../lib/contract";
+import type { Health, McpConnection, Overview, PageApp, PageTool, PastRequest, SavedKey } from "../lib/contract";
 
 const atlas: PageApp = {
   name: "Atlas",
@@ -15,10 +16,14 @@ const atlas: PageApp = {
   problem: null,
   builtIn: false,
   login: "own",
+  savedKey: null,
+  needsKey: false,
+  example: null,
   lookupsToAllow: 0,
   tools: { total: 785, free: 300 },
   loadTokens: 58000,
 };
+const listed = { ...atlas, about: "Search rankings", inBb: false };
 const connection: McpConnection = {
   ...atlas,
   id: "source",
@@ -52,11 +57,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function show(overrides: Partial<Overview> = {}, tools?: PageTool[], health: Health = clear) {
+async function show(
+  overrides: Partial<Overview> = {},
+  tools?: PageTool[],
+  health: Health = clear,
+  keys: SavedKey[] | null = null,
+) {
   const data: Overview = {
     knowsAddress: true,
     apps: [atlas],
     guideTokens: 717,
+    directory: [listed],
+    approvedOnly: ["Slack"],
+    hasBbConnections: true,
     mcp: [],
     requests: [],
     commands: [],
@@ -74,12 +87,26 @@ async function show(overrides: Partial<Overview> = {}, tools?: PageTool[], healt
       rpc: {
         overview: () => data,
         health: () => health,
+        savedKeys: () => ({ keys }),
         outside: () => ({
           machines: [
             {
               machine: "Laptop",
               problem: null,
-              found: [{ ...atlas, state: "added", agent: "Claude", path: "settings", remove: "claude mcp remove atlas" }],
+              found: [
+                {
+                  ...atlas,
+                  name: "News",
+                  id: "news",
+                  url: "https://news.test",
+                  host: "news.test",
+                  state: "key",
+                  agent: "Codex",
+                  path: "settings",
+                  remove: null,
+                },
+                { ...atlas, state: "added", agent: "Claude", path: "settings", remove: "claude mcp remove atlas" },
+              ],
             },
           ],
         }),
@@ -89,17 +116,76 @@ async function show(overrides: Partial<Overview> = {}, tools?: PageTool[], healt
     },
   );
   unmount.push(() => slot.lifecycle.unmount());
-  await slot.findByRole("heading", { name: tools ? "Atlas tools" : "Your apps" });
-  if (!tools) await slot.findByRole("banner");
+  await slot.findByRole("heading", {
+    name: tools ? "Atlas tools" : data.apps.length ? "Your apps" : "Connect your first app",
+  });
+  if (!tools && data.apps.length && health.chatsChecked) await slot.findByRole("banner");
   return { slot, data, fetch, button: (name: string | RegExp) => slot.getByRole("button", { name }) };
 }
 
-test("empty page explains why to connect an app without inventing a comparison", async () => {
-  const { slot } = await show({ apps: [] });
-  expect(slot.getByText(/No apps connected/)).toBeTruthy();
-  expect(slot.getByRole("button", { name: "Add app" })).toBeTruthy();
+test("new users see the picker first and no empty diagnostics, connections or requests", async () => {
+  const directory = Array.from({ length: 11 }, (_, i) => ({ ...listed, id: String(i), name: "App " + i }));
+  const { slot, button } = await show({ apps: [], directory, hasBbConnections: false });
+  expect(slot.getAllByRole("link")).toHaveLength(8);
+  expect(slot.getByRole("searchbox", { name: "Search apps" })).toBeTruthy();
+  expect(slot.queryByText(/tokens|MCP|chat space|Recent requests|BB connections/i)).toBeNull();
   expect(slot.queryByRole("figure")).toBeNull();
-  expect(slot.getByText(/No requests yet/)).toBeTruthy();
+  fireEvent.click(button(/Show all/));
+  expect(slot.getAllByRole("link")).toHaveLength(11);
+});
+
+test("Connect opens sign-in without adding anything, then a new app gets an unsent draft and lookup offer", async () => {
+  const { slot, data, fetch, button } = await show({ apps: [] });
+  const link = slot.getByRole("link", { name: /Connect Atlas/ });
+  expect(link.getAttribute("href")).toBe(listed.signInUrl);
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  fireEvent.click(link);
+  expect(slot.getByRole("status").textContent).toContain("other tab");
+  expect(slot.getByRole("link")).toBe(link);
+  expect(fetch).not.toHaveBeenCalled();
+  const example = "Show my search rankings.";
+  data.apps = [{ ...atlas, example, lookupsToAllow: 2 }];
+  data.directory = [];
+  await slot.behavior.experimental_invalidateRpc(null);
+  expect(await slot.findByText(/Atlas added/)).toBeTruthy();
+  expect(button("Allow 2 lookups")).toBeTruthy();
+  fireEvent.click(button("Draft in new chat"));
+  expect(slot.inspection.navigateCalls).toContainEqual({
+    method: "toCompose",
+    options: { initialPrompt: example, focusPrompt: true },
+  });
+  fireEvent.click(button("Dismiss Atlas example"));
+  expect(slot.queryByText(/Show my search rankings/)).toBeNull();
+  localStorage.clear();
+});
+
+test("returning users can search the picker, see why Slack needs a key, and enter a custom app", async () => {
+  const { slot, button } = await show({ hasBbConnections: false, mcp: [connection] });
+  expect(slot.queryByRole("heading", { name: "BB connections" })).toBeNull();
+  fireEvent.click(button("Add app"));
+  const search = slot.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "sla" } });
+  expect(slot.getByText(/only lets in apps/)).toBeTruthy(); // while still typing
+  expect(slot.queryByLabelText("App name")).toBeNull();
+  fireEvent.change(search, { target: { value: "slack" } });
+  expect(slot.getByText(/only lets in apps/)).toBeTruthy();
+  expect(slot.queryByRole("link", { name: /Connect/ })).toBeNull();
+  fireEvent.click(button("Another app"));
+  expect(slot.getByDisplayValue("Slack")).toBeTruthy();
+  fireEvent.change(search, { target: { value: "Visual Studio" } });
+  expect((slot.getByLabelText("App name") as HTMLInputElement).value).toBe("Visual Studio");
+});
+
+test("an app in BB points to its existing connection, including ones tucked away", async () => {
+  const { slot, button } = await show({
+    apps: [],
+    directory: [{ ...listed, inBb: true }],
+    mcp: [{ ...connection, advice: "keep" }],
+  });
+  expect(slot.queryByRole("link", { name: /Connect/ })).toBeNull();
+  fireEvent.click(button(/Review conversion for Atlas/));
+  expect(document.activeElement?.contains(button("Convert Atlas"))).toBe(true);
 });
 
 test("known costs add up and a missing tool list offers sign-in in a new tab", async () => {
@@ -154,9 +240,9 @@ test.each(["form", "connection"])("add via %s focuses the returned app and offer
   const { slot, data, fetch, button } = await show({ apps: [], mcp: [{ ...connection, convert: "sign-in" }] });
   fetch.mockResolvedValueOnce(Response.json({ id: "atlas" }));
   if (source === "form") {
-    fireEvent.click(button("Add app"));
+    fireEvent.click(button("Another app"));
     fireEvent.change(slot.getByLabelText("App name"), { target: { value: atlas.name } });
-    const url = slot.getByLabelText("MCP address") as HTMLInputElement;
+    const url = slot.getByLabelText("Address") as HTMLInputElement;
     fireEvent.change(url, { target: { value: "http://atlas.test" } });
     expect(url.checkValidity()).toBe(false);
     fireEvent.change(url, { target: { value: atlas.url } });
@@ -271,7 +357,12 @@ test("detail loads on demand, copies the exact command and keeps the previous ru
   fireEvent.click(toggle);
   expect((await slot.findByRole("alert")).textContent).toContain("Offline");
   expect(toggle.getAttribute("aria-checked")).toBe("true");
-  expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ do: "rule", app: "atlas", tool: tool.name, free: false });
+  expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({
+    do: "rule",
+    app: "atlas",
+    tool: tool.name,
+    free: false,
+  });
 });
 
 test("parked tools do not count as used or make conversion the chat remedy", async () => {
@@ -350,4 +441,144 @@ test("only the five worst chats are drawn until the list is expanded", async () 
   expect(slot.getByText("Project 18")).toBeTruthy();
   fireEvent.click(button("Show worst 5"));
   expect(slot.queryByText("Project 18")).toBeNull();
+});
+
+test("pasted keys are masked, checked with a custom header and cleared on failure without losing the address", async () => {
+  const { slot, fetch, button } = await show({ apps: [] });
+  fireEvent.click(button("Another app"));
+  expect(slot.inspection.rpcCalls.some((call) => call.method === "savedKeys")).toBe(false);
+  fireEvent.change(slot.getByLabelText("App name"), { target: { value: "Demo" } });
+  fireEvent.change(slot.getByLabelText("Address"), { target: { value: "https://demo.test/path" } });
+  fireEvent.click(slot.getByRole("checkbox"));
+  const input = slot.getByLabelText("App key") as HTMLInputElement;
+  expect(input.type).toBe("password");
+  expect(input.autocomplete).toBe("off");
+  expect(slot.getByText("demo.test")).toBeTruthy();
+  expect(slot.queryByText(/Env Catalog/)).toBeNull();
+  fireEvent.change(input, { target: { value: "dummy" } });
+  fireEvent.click(button(/different header/));
+  fireEvent.change(slot.getByLabelText(/Header name/), { target: { value: "x-api-key" } });
+  fetch.mockResolvedValueOnce(Response.json({ error: "Key rejected. Nothing was saved." }, { status: 422 }));
+  fireEvent.click(button("Add app"));
+  expect((await slot.findByRole("alert")).textContent).toContain("Key rejected");
+  expect(input.value).toBe("");
+  expect(slot.getByDisplayValue("Demo")).toBeTruthy();
+  expect(slot.getByDisplayValue("https://demo.test/path")).toBeTruthy();
+  expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({
+    do: "add",
+    name: "Demo",
+    url: "https://demo.test/path",
+    key: { value: "dummy", header: "x-api-key" },
+  });
+});
+
+test("use a saved key by service name for a prefilled app in agent settings", async () => {
+  const keys = Array.from({ length: 101 }, (_, i) => ({ name: "SAMPLE_" + i, service: "Demo " + i }));
+  const { slot, fetch, button } = await show({}, undefined, clear, keys);
+  fireEvent.click(button(/Check Claude/));
+  fireEvent.click(await slot.findByRole("button", { name: "Add with key" }));
+  expect(slot.getByDisplayValue("News")).toBeTruthy();
+  expect(slot.getByDisplayValue("https://news.test")).toBeTruthy();
+  fireEvent.click(await slot.findByRole("button", { name: /Use one from Env Catalog/ }));
+  expect(slot.getByText(/spend money/)).toBeTruthy();
+  fireEvent.change(slot.getByRole("searchbox"), { target: { value: "Demo 100" } });
+  const entry = slot.getByRole("radio");
+  fireEvent.click(entry);
+  fireEvent.submit((entry as HTMLInputElement).form!);
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({
+    do: "add",
+    name: "News",
+    url: "https://news.test",
+    key: { saved: "SAMPLE_100", header: null },
+  });
+});
+
+test.each([
+  { ...signedOut, needsKey: true },
+  { ...atlas, login: "key" as const, problem: "Access expired", savedKey: "SAMPLE" },
+  { ...atlas, login: "key" as const },
+  signedOut,
+])("add or replace an app key for $login, needsKey=$needsKey, problem=$problem", async (app) => {
+  const { slot, button, fetch } = await show({ apps: [app] });
+  if (app.login === "key") {
+    if (!app.problem) fireEvent.click(button("Manage Atlas"));
+    if (app.savedKey) expect(slot.getByText(/Key from Env Catalog: SAMPLE/)).toBeTruthy();
+    fireEvent.click(button("Replace key"));
+  } else {
+    if (app.needsKey) expect(slot.queryByRole("link", { name: /Sign in/ })).toBeNull();
+    fireEvent.click(button(app.needsKey ? "Add key" : "Use a key instead"));
+  }
+  const input = slot.getByLabelText("App key") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "dummy" } });
+  fireEvent.click(button("Save key"));
+  await slot.findByText(/Key updated/);
+  expect(input.value).toBe("");
+  expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({
+    do: "set-key",
+    app: "atlas",
+    key: { value: "dummy", header: null },
+  });
+});
+
+test("built-in apps have no key controls and recent usage hides examples", async () => {
+  const { slot, button } = await show({
+    apps: [
+      { ...signedOut, builtIn: true, id: "news", name: "News" },
+      { ...atlas, example: "Try this" },
+    ],
+    requests: [request],
+  });
+  fireEvent.click(button("Manage News"));
+  expect(slot.queryByRole("button", { name: /key/i })).toBeNull();
+  expect(slot.queryByText(/Try this/)).toBeNull();
+});
+
+test("sign-in results escape all supplied copy and do not allow script links", () => {
+  const payload = '<img src="test" onerror="alert(1)">';
+  const render = (href: string) =>
+    new DOMParser().parseFromString(
+      signInPage({
+        tone: "good",
+        title: payload,
+        text: payload,
+        example: payload,
+        link: { label: payload, href },
+      }),
+      "text/html",
+    );
+  const doc = render('/plugins/home?a=1&b="two"');
+  expect(doc.querySelector("img,script")).toBeNull();
+  expect(doc.querySelector("h1")?.textContent).toBe(payload);
+  expect(doc.querySelector("a")?.getAttribute("href")).toBe('/plugins/home?a=1&b="two"');
+  expect(render("javascript:alert(1)").querySelector("a")).toBeNull();
+});
+
+test("first app stays ahead of chats in trouble and no tool costs appear", async () => {
+  const { slot } = await show({ apps: [], mcp: [{ ...connection, why: "Uses 20,000 tokens." }] }, undefined, {
+    ...clear,
+    chats: [
+      {
+        threadId: "thr_2",
+        title: "Quarterly plan",
+        compactions: 8,
+        burst: 4,
+        lastAt: 1,
+        cause: "conversation",
+        space: { limit: 10000, conversation: 8000, parked: 100, mcp: 0, setup: 500 },
+      },
+    ],
+  });
+  expect(await slot.findByText("Quarterly plan")).toBeTruthy();
+  expect(slot.queryByText(/tokens|MCP/i)).toBeNull();
+  expect(slot.getAllByRole("heading")[0].textContent).toBe("Connect your first app");
+});
+
+test("a first lookup remains available on returning before any requests, even with no chats to check", async () => {
+  const { slot } = await show({ apps: [{ ...atlas, example: "Check rankings." }] }, undefined, {
+    ...clear,
+    chatsChecked: 0,
+  });
+  expect(slot.getByRole("button", { name: "Draft in new chat" })).toBeTruthy();
+  expect(slot.queryByText("No chats to check yet")).toBeNull();
 });

@@ -10,7 +10,7 @@ const SMALL_CHAT = 200_000;
 const PLAIN = "en-US"; // the same number for agents and people, whatever the server's language
 
 const isHttps = (url: string) => URL.canParse(url) && new URL(url).protocol === "https:";
-const sameAddress = (left: string, right: string) =>
+export const sameAddress = (left: string, right: string) =>
   URL.canParse(left) && URL.canParse(right) && new URL(left).href === new URL(right).href;
 const holds = (app: App, connection: Connection) =>
   app.through ? app.through.connection === connection.id : sameAddress(app.url, connection.url);
@@ -58,9 +58,9 @@ export function createConverter(options: {
   }
 
   /** A free short name and a name the approval card can show. */
-  function addressFor(name: string, url: string): AppAddress {
+  function addressFor(name: string, url: string, wish = name): AppAddress {
     const plain = name.replace(/[^\p{L}\p{N} .&'():·-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "App";
-    const words = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 28).replace(/-+$/, "");
+    const words = wish.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 28).replace(/-+$/, "");
     const base = words.length > 1 ? words : `app-${words || "new"}`;
     const taken = new Set(apps.list().map(({ id }) => id));
     let id = base;
@@ -68,11 +68,14 @@ export function createConverter(options: {
     return { id, name: plain, url };
   }
 
-  async function connections(): Promise<{ mcp: McpConnection[]; alsoInMcp: Set<string> }> {
-    const { connections: all, projects } = await mcp.list();
+  async function connections(): Promise<{ mcp: McpConnection[]; alsoInMcp: Set<string>; canRead: boolean; has: (url: string) => boolean }> {
+    const found = await mcp.read().catch(() => null);
+    const { connections: all, projects } = found ?? { connections: [], projects: [] };
     const known = apps.list();
     const rank = { convert: 0, checking: 1, keep: 2 };
     return {
+      canRead: found !== null,
+      has: (url) => all.some((connection) => sameAddress(connection.url, url)),
       alsoInMcp: new Set(
         known.filter((app) => all.some((connection) => holds(app, connection) && isOnSomewhere(connection, projects))).map(({ id }) => id),
       ),

@@ -9,6 +9,7 @@ const atlas: ThreadApp = {
   name: "Search Atlas",
   host: "mcp.searchatlas.com",
   tools: 785,
+  needsKey: false,
   on: true,
   signInUrl: "https://bb.test/sign-in?app=searchatlas",
 };
@@ -54,7 +55,17 @@ test.each(["card", "info"] as const)("the %s section shows each app and switches
 
 test("an app that needs a sign-in links to it", async () => {
   const { slot } = await show("card", { ...atlas, tools: null });
-  expect(slot.getByRole("link", { name: "Sign in to Search Atlas" }).getAttribute("href")).toBe(atlas.signInUrl);
+  const link = slot.getByRole("link", { name: "Sign in to Search Atlas" });
+  expect(link.getAttribute("href")).toBe(atlas.signInUrl);
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  slot.lifecycle.unmount();
+});
+
+test("an app that needs a key doesn't offer a sign-in that can't work", async () => {
+  const { slot } = await show("card", { ...atlas, tools: null, needsKey: true });
+  expect(slot.getByRole("button", { name: "Add a key for Search Atlas" })).toBeTruthy();
+  expect(slot.queryByRole("link", { name: /Sign in/ })).toBeNull();
   slot.lifecycle.unmount();
 });
 

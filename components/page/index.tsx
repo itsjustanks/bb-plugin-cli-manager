@@ -46,7 +46,7 @@ export function ManagerPage({ subPath }: { subPath: string }) {
                 className="-ml-3 text-muted-foreground"
                 onClick={() => navigate.toPluginPanel("home")}
               >
-                <Icon name="ArrowLeft" aria-hidden /> Back to your apps
+                <Icon name="ArrowRight" className="rotate-180" aria-hidden /> Back to your apps
               </Button>
               {app ? <Tools app={app} /> : <h1 className="text-lg font-semibold">This app isn’t in CLI Manager.</h1>}
             </>

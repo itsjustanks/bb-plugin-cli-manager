@@ -183,6 +183,7 @@ export type BbMcp = ReturnType<typeof createBbMcp>;
 export function isOnSomewhere(connection: Connection, projects: Array<{ id: string }>): boolean {
   const inProject = (id: string) => connection.projects.find(({ projectId }) => projectId === id)?.enabled ?? connection.enabled;
   if (connection.homeProjectId) return inProject(connection.homeProjectId);
+  if (projects.length === 0) return connection.enabled;
   return projects.some(({ id }) => inProject(id));
 }
 

@@ -1,76 +1,32 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { AppForm, type OnAdded } from "./app-form";
 import { Icon } from "@/components/ui/icon";
 import type { MachineSettings, McpConnection } from "@/lib/contract";
-import { AppName, McpSettings } from "./apps";
+import { AppName } from "./apps";
 import { useOutside } from "./data";
 import { CopyCommand, ReadStatus, useChange } from "./shared";
 import { fmt, numberOf } from "./space";
 
-export type OnAdded = (id: string | null) => void;
-export function AddForm({ onAdded }: { onAdded: OnAdded }) {
-  const change = useChange();
-  return (
-    <form
-      className="space-y-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const form = event.currentTarget;
-        const values = new FormData(form);
-        const name = String(values.get("name")).trim();
-        const url = String(values.get("url")).trim();
-        void change.run({ do: "add", name, url }, (id) => {
-          form.reset();
-          onAdded(id);
-        });
-      }}
-    >
-      <p className="text-xs text-muted-foreground">
-        Use the app’s HTTPS address for sharing tools (MCP). If it needs a key, connect it in BB first.
-      </p>
-      <div className="grid items-end gap-3 @min-[32rem]:grid-cols-[1fr_1.6fr_auto]">
-        <label className="space-y-1.5 text-xs font-medium">
-          App name
-          <Input required name="name" maxLength={60} placeholder="Example" disabled={change.busy} />
-        </label>
-        <label className="space-y-1.5 text-xs font-medium">
-          MCP address
-          <Input
-            required
-            type="url"
-            pattern="https://.+"
-            title="Start the address with https://"
-            name="url"
-            placeholder="https://example.com/mcp"
-            disabled={change.busy}
-          />
-        </label>
-        <Button type="submit" disabled={change.busy}>
-          <Icon name="Plus" aria-hidden />
-          {change.busy ? "Adding…" : "Add app"}
-        </Button>
-      </div>
-      {change.error}
-    </form>
-  );
-}
-
-function Connection({ item, onAdded }: { item: McpConnection; onAdded: OnAdded }) {
+function Connection({ item, onAdded, first }: { item: McpConnection; onAdded: OnAdded; first: boolean }) {
   const change = useChange();
   const { name, size, convert, advice } = item;
   return (
-    <li className="space-y-2 py-4">
+    <li
+      data-host={item.host}
+      tabIndex={-1}
+      className="scroll-mt-5 space-y-2 rounded-sm py-4 focus-visible:ring-2 focus-visible:ring-ring"
+    >
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <AppName {...item} />
+        <AppName name={item.name} host={first ? (item.on ? "On in BB" : "Off in BB") : item.host} />
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
-          {size && (
+          {size && !first && (
             <span>
               {numberOf(size.tools, "tool")} · about{" "}
               <strong className="font-medium text-foreground">{fmt(size.tokens)} tokens</strong> if loaded
             </span>
           )}
-          {advice === "checking" && <span role="status">Checking size…</span>}
+          {advice === "checking" && <span role="status">Checking connection…</span>}
           {!convert && advice !== "checking" && <span>Can’t convert</span>}
           {convert && (
             <Button
@@ -87,7 +43,7 @@ function Connection({ item, onAdded }: { item: McpConnection; onAdded: OnAdded }
         </div>
       </div>
       <p className="text-xs text-muted-foreground">
-        {item.why}
+        {first && convert === "one-click" ? "Use the login BB already has. You can undo this later." : item.why}
         {convert === "sign-in" && " You can add it here and sign in once. Your BB connection stays as it is."}
       </p>
       {change.error}
@@ -98,6 +54,7 @@ function Connection({ item, onAdded }: { item: McpConnection; onAdded: OnAdded }
 type OutsideApp = MachineSettings["found"][number];
 function OutsideRow({ item, machine, onAdded }: { item: OutsideApp; machine: string; onAdded: OnAdded }) {
   const change = useChange();
+  const [adding, setAdding] = useState(false);
 
   return (
     <li className="space-y-2 py-3 text-xs">
@@ -109,7 +66,9 @@ function OutsideRow({ item, machine, onAdded }: { item: OutsideApp; machine: str
           </p>
         </div>
         {item.state === "key" ? (
-          <McpSettings />
+          <Button size="sm" variant="outline" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+            {adding ? "Cancel" : "Add with key"}
+          </Button>
         ) : (
           item.state === "ready" && (
             <Button
@@ -123,12 +82,22 @@ function OutsideRow({ item, machine, onAdded }: { item: OutsideApp; machine: str
           )
         )}
       </div>
-      {item.state === "key" && <p>This app needs a key. Connect it in BB first.</p>}
+      {item.state === "key" && adding && (
+        <AppForm
+          initialName={item.name}
+          initialUrl={item.url}
+          requireKey
+          onAdded={(id) => {
+            setAdding(false);
+            onAdded(id);
+          }}
+        />
+      )}
       {item.state === "added" && (
         <>
           <p>
-            Already in CLI Manager. Once it works here, remove the original from {item.agent} on {machine}. BB can’t switch it
-            off.
+            Already in CLI Manager. Once it works here, remove the original from {item.agent} on {machine}. BB can’t switch
+            it off.
           </p>
           {item.remove ? <CopyCommand command={item.remove} /> : <code className="select-text">{item.path}</code>}
         </>
@@ -173,14 +142,21 @@ function Machines({ onAdded }: { onAdded: OnAdded }) {
   );
 }
 
-export function Connections({ connections, onAdded }: { connections: McpConnection[]; onAdded: OnAdded }) {
-  const [scan, setScan] = useState(false);
+export function Connections({
+  connections,
+  onAdded,
+  first,
+}: {
+  connections: McpConnection[];
+  onAdded: OnAdded;
+  first: boolean;
+}) {
   const top = connections.filter((item) => item.advice !== "keep");
   const rest = connections.filter((item) => item.advice === "keep");
   const rows = (items: McpConnection[]) => (
     <ul className="divide-y divide-border">
       {items.map((item) => (
-        <Connection item={item} key={item.id} onAdded={onAdded} />
+        <Connection first={first} item={item} key={item.id} onAdded={onAdded} />
       ))}
     </ul>
   );
@@ -189,8 +165,7 @@ export function Connections({ connections, onAdded }: { connections: McpConnecti
       <div className="space-y-1">
         <h2 className="text-base font-semibold">BB connections</h2>
         <p className="text-xs text-muted-foreground">
-          MCP lets apps share tools with agents. Only tools an agent loads take up chat space. Converting an app keeps the login
-          BB has, and stops chats loading its tools in every project. Its tools then ask you first.
+          Converting an app keeps your BB login and turns off direct access in every project. Its tools then ask you first.
         </p>
       </div>
       <div className="divide-y divide-border rounded-lg border border-border bg-card px-4">
@@ -199,7 +174,7 @@ export function Connections({ connections, onAdded }: { connections: McpConnecti
         ) : (
           <p className="flex items-center gap-2 py-4">
             <Icon name="CircleCheck" className="size-4 text-[var(--success)]" aria-hidden />
-            {rest.length ? "No conversions recommended." : "No other BB connections found."}
+            No conversions recommended.
           </p>
         )}
         {rest.length > 0 && (
@@ -211,14 +186,20 @@ export function Connections({ connections, onAdded }: { connections: McpConnecti
             {rows(rest)}
           </details>
         )}
-        <div>
-          <Button size="sm" variant="ghost" className="my-1.5 -ml-2 px-2" aria-expanded={scan} onClick={() => setScan(!scan)}>
-            <Icon name="Laptop" aria-hidden />
-            {scan ? "Hide agent settings" : "Check Claude and Codex settings"}
-          </Button>
-          {scan && <Machines onAdded={onAdded} />}
-        </div>
       </div>
     </>
+  );
+}
+
+export function AgentSettings({ onAdded }: { onAdded: OnAdded }) {
+  const [scan, setScan] = useState(false);
+  return (
+    <div>
+      <Button size="sm" variant="ghost" className="my-1.5 -ml-2 px-2" aria-expanded={scan} onClick={() => setScan(!scan)}>
+        <Icon name="Laptop" aria-hidden />
+        {scan ? "Hide agent settings" : "Check Claude and Codex settings"}
+      </Button>
+      {scan && <Machines onAdded={onAdded} />}
+    </div>
   );
 }

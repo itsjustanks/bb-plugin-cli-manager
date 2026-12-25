@@ -42,7 +42,7 @@ export function ReadStatus({
     return (
       <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
         Couldn't {query.data ? "update" : "load"} {what}.
-        <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
+        <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>
           Try again
         </Button>
       </div>

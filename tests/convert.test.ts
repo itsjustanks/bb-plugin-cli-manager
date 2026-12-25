@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, test, vi } from "vitest";
+import { isOnSomewhere } from "../lib/bb-mcp";
 import type { MachineSettings, Overview } from "../lib/contract";
 import { createPlugin } from "../lib/plugin";
 
@@ -253,4 +254,10 @@ test("connections in the agents' own settings come with the command that removes
     ["it's mine", "key", "codex mcp remove 'it'\\''s mine'"],
     ["maps", "added", null],
   ]);
+});
+
+test("without any project, a connection counts as on when it is on overall", () => {
+  const connection = { homeProjectId: null, projects: [] };
+  expect(isOnSomewhere({ ...connection, enabled: true } as never, [])).toBe(true);
+  expect(isOnSomewhere({ ...connection, enabled: false } as never, [])).toBe(false);
 });

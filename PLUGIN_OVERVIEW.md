@@ -4,6 +4,8 @@ command, so agents look up only the tool they need.
 
 ## What you get
 
+- **Connect by name.** Pick Notion, Linear, Stripe or another well-known app,
+  sign in on its own page, and it is ready. You never type a command: agents do.
 - **One command.** With `bb cli-manager`, agents find, read about and run the
   tools in every app you connect.
 - **A page in the sidebar.** See your apps, how much chat space the command
@@ -24,10 +26,12 @@ Search Atlas is built in, with its lookups already reviewed.
 ## Good to know
 
 - An app you convert keeps its login in BB, which gives CLI Manager a pass for an
-  hour at a time. For an app you add by address, you sign in once and the login is
-  stored encrypted on your BB server.
-- An app you add by address needs https, and a sign-in page or no login. For one
-  that needs a key, connect it in BB first, then convert it.
+  hour at a time. For an app you add here, you sign in once or paste its key, and
+  that is stored encrypted on your BB server. If you use the Env Catalog plugin,
+  you can pick a saved key instead.
+- An app you add by address needs https.
+- Some apps, such as Slack and Figma, only let in clients they have approved, so
+  signing in to them from here fails.
 - The card stops mistakes and shortcuts. It can’t stop a program with full access
   to your BB server that sets out to get around it.
 - An app that is also on in BB’s MCP connections can still be used from there

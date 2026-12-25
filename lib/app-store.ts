@@ -1,6 +1,7 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { PluginCliError } from "@get-bb/plugin-sdk";
+import type { AppKey } from "./app-key";
 import type { Before } from "./bb-mcp";
 import { readJson, writePrivate } from "./files";
 
@@ -10,14 +11,19 @@ export interface AppAddress {
   url: string;
   /** Set on a converted app: the BB connection that holds its login, and how it was set before. */
   through?: { connection: string; slug: string; before: Before };
+  /** Set on an app that uses a key instead of a sign-in. */
+  key?: AppKey;
 }
 
 /** An app that ships with the plugin, with the lookups somebody has reviewed. */
 export interface BuiltInApp extends AppAddress {
   lookups: ReadonlySet<string>;
+  /** What it holds, in a few words, and a first request to try. */
+  about?: string;
+  example?: string;
 }
 
-export interface App extends AppAddress {
+export interface App extends BuiltInApp {
   builtIn: boolean;
   /** Tools that may run without asking. Every other tool asks. */
   lookups: ReadonlySet<string>;
@@ -29,6 +35,8 @@ interface Saved {
   rules: Record<string, Record<string, boolean>>;
   /** Per app: the threads where the user switched it off. */
   off: Record<string, string[]>;
+  /** Built-in apps that have worked. The others are only offered. */
+  used: string[];
 }
 
 /** Requests about the manager itself use this in place of an app's id. */
@@ -37,7 +45,7 @@ export const MANAGER_ID = "cli-manager";
 /** The connected apps, and which of their tools run freely. Each app has its own private folder. */
 export function createAppStore(directory: string, builtIn: BuiltInApp[]) {
   const file = join(directory, "apps.json");
-  const read = (): Saved => ({ added: [], rules: {}, off: {}, ...readJson<Partial<Saved>>(file) });
+  const read = (): Saved => ({ added: [], rules: {}, off: {}, used: [], ...readJson<Partial<Saved>>(file) });
 
   function list(): App[] {
     const { added, rules } = read();
@@ -92,11 +100,26 @@ export function createAppStore(directory: string, builtIn: BuiltInApp[]) {
       const saved = read();
       writePrivate(file, { ...saved, added: [...saved.added, app] });
     },
+    setKey(id: string, key: AppKey): void {
+      const saved = read();
+      writePrivate(file, { ...saved, added: saved.added.map((app) => (app.id === id ? { ...app, key } : app)) });
+    },
+    /** Whether the user has this app. A built-in one counts once it has worked. */
+    isTheirs: (app: App): boolean => !app.builtIn || read().used.includes(app.id),
+    markUsed(id: string): void {
+      const saved = read();
+      if (!saved.used.includes(id)) writePrivate(file, { ...saved, used: [...saved.used, id] });
+    },
     /** Forgets the sign-in, the reviewed tools and, unless it is built in, the app. */
     remove(id: string): void {
-      const { added, rules, off } = read();
+      const { added, rules, off, used } = read();
       const without = <Value>(record: Record<string, Value>) => Object.fromEntries(Object.entries(record).filter(([key]) => key !== id));
-      writePrivate(file, { added: added.filter((app) => app.id !== id), rules: without(rules), off: without(off) });
+      writePrivate(file, {
+        added: added.filter((app) => app.id !== id),
+        rules: without(rules),
+        off: without(off),
+        used: used.filter((entry) => entry !== id),
+      });
       rmSync(folder(id), { recursive: true, force: true });
     },
     isOn: (id: string, threadId: string | undefined): boolean => !threadId || !read().off[id]?.includes(threadId),

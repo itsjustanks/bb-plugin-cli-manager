@@ -68,13 +68,13 @@ test("only the user's own screen can change anything", async () => {
   for (const headers of [script, { ...BROWSER, "x-bb-cli": "1" }, { ...BROWSER, "x-bb-caller-thread": "thr_1" }])
     expect((await world.change(PAID, headers)).status).toBe(403);
   expect((await world.change(PAID, BROWSER, { kind: "machine", hostId: "host_2" })).status).toBe(403);
-  expect((await world.overview()).apps).toHaveLength(1);
+  expect((await world.overview()).apps).toEqual([]);
 });
 
 test("an address becomes a command, and an app without a login is ready at once", async () => {
   const world = await setup();
   expect(await (await world.change(PAID)).json()).toEqual({ id: "paid-media" });
-  await vi.waitFor(async () => expect((await world.overview()).apps[1]).toMatchObject({ id: "paid-media", tools: { total: 8, free: 0 } }), {
+  await vi.waitFor(async () => expect((await world.overview()).apps[0]).toMatchObject({ id: "paid-media", tools: { total: 8, free: 0 } }), {
     timeout: 10_000,
   });
   expect((await world.cli("find", "balance", "--app", "paid-media")).stdout).toContain("paid-media get_balance");
@@ -111,6 +111,7 @@ test.each([
   [{ enabled: false }, false],
 ])("an app is flagged only when chats also load it from MCP connections (%o)", async (extra, flagged) => {
   const world = await setup([connection("Search Atlas", "https://mcp.searchatlas.com/mcp/", extra)]);
+  await world.change({ do: "refresh", app: "searchatlas" });
   const { apps, mcp } = await world.overview();
   expect(apps[0]!.alsoInMcp).toBe(flagged);
   expect(mcp).toEqual([]); // already an app here, so it isn't offered
@@ -118,7 +119,8 @@ test.each([
 
 test("the page still works when MCP connections can't be read", async () => {
   const world = await setup(new Error("off"));
-  expect(await world.overview()).toMatchObject({ mcp: [], apps: [{ id: "searchatlas", tools: null, loadTokens: null }] });
+  expect(await world.overview()).toMatchObject({ mcp: [], apps: [], hasBbConnections: false });
+  expect((await setup().then((other) => other.overview())).hasBbConnections).toBe(true);
 });
 
 test("the user decides which tools run freely, except ones the app marks", async () => {
@@ -159,21 +161,21 @@ test("the page says what the user was asked, and what loading every tool would c
 test("an app that can't be reached says why, instead of offering a sign-in", async () => {
   const world = await setup();
   await world.change({ ...PAID, name: "Broken", url: "https://broken.test/mcp" });
-  await vi.waitFor(async () => expect((await world.overview()).apps[1]!.problem).toBeTruthy(), { timeout: 10_000 });
+  await vi.waitFor(async () => expect((await world.overview()).apps[0]!.problem).toBeTruthy(), { timeout: 10_000 });
 });
 
 test("removing an app on the page forgets it", async () => {
   const world = await setup();
   await world.change(PAID);
   expect((await world.change({ do: "remove", app: "paid-media" })).status).toBe(200);
-  expect((await world.overview()).apps).toHaveLength(1);
+  expect((await world.overview()).apps).toEqual([]);
 });
 
 test("a new install learns the user's address once", async () => {
   const world = await setup([], null);
   expect((await world.overview()).knowsAddress).toBe(false);
   await world.change({ do: "remember-address" });
-  const at = async () => (await world.overview()).apps[0]!.signInUrl;
+  const at = async () => (await world.overview()).directory[0]!.signInUrl;
   expect(await at()).toMatch(/^https:\/\/bb\.test\//);
   await world.change({ do: "remember-address" }, { ...BROWSER, origin: "https://elsewhere.test" });
   expect(await at()).toMatch(/^https:\/\/bb\.test\//);

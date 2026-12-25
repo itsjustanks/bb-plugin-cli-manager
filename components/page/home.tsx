@@ -5,10 +5,11 @@ import { Button } from "@/components/ui/button";
 import { SettingsSection } from "@/components/ui/settings-section";
 import type { Overview, PastRequest } from "@/lib/contract";
 import { AppRow } from "./apps";
-import { AddForm, Connections } from "./connections";
+import { AgentSettings, Connections } from "./connections";
+import { Picker } from "./picker";
 import { useHealth } from "./data";
 import { ReadStatus } from "./shared";
-import { Chats, Verdict, fmt } from "./space";
+import { Chats, Comparison, Verdict, fmt } from "./space";
 
 const outcomes: Record<PastRequest["state"], string> = {
   waiting: "Waiting for you",
@@ -24,7 +25,9 @@ function Requests({ requests }: Pick<Overview, "requests">) {
   return (
     <SettingsSection title="Recent requests">
       {!requests.length && (
-        <p className="text-sm text-muted-foreground">No requests yet. When an agent asks for approval, you’ll see it here.</p>
+        <p className="text-sm text-muted-foreground">
+          No requests yet. When an agent asks for approval, you’ll see it here.
+        </p>
       )}
       <ul className="divide-y divide-border">
         {requests.map((request) => {
@@ -60,6 +63,9 @@ function Requests({ requests }: Pick<Overview, "requests">) {
 
 export function Home({ data }: { data: Overview }) {
   const health = useHealth();
+  const first = !data.apps.length;
+  const hasConnections = data.hasBbConnections && !!data.mcp.length;
+  const previous = useRef(data.apps);
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState<string | null>(null);
   const [removed, setRemoved] = useState("");
@@ -73,88 +79,141 @@ export function Home({ data }: { data: Overview }) {
     setAdding(false);
     setRemoved("");
   }
+  // A directory sign-in finishes in another tab. The overview update is the confirmation.
+  useEffect(() => {
+    const known = new Set(previous.current.map((app) => app.id));
+    const newApp = data.apps.find((app) => !known.has(app.id));
+    previous.current = data.apps;
+    if (newApp) onAdded(newApp.id);
+  }, [data.apps]);
+
+  function review(host?: string) {
+    const section = connections.current;
+    const row = Array.from(section?.querySelectorAll<HTMLElement>("[data-host]") ?? []).find(
+      (el) => el.dataset.host === host,
+    );
+    const group = row?.closest("details");
+    if (group) group.open = true;
+    (row ?? section)?.focus();
+  }
   function onRemoved(name: string, undo: boolean) {
     setRemoved(undo ? `${name} moved back to BB connections.` : `${name} disconnected.`);
     setAdded(null);
   }
-  return (
+  const appsFirst = added !== null || health.data?.chatsChecked === 0 || data.apps.some((app) => app.needsKey);
+  const report = !first && health.data?.chatsChecked !== 0 && (
     <>
       <ReadStatus query={health} what="chat space" />
-      {health.data && <Verdict health={health.data} data={data} review={() => connections.current?.focus()} />}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-semibold">Your apps</h2>
-          <Button variant="outline" size="sm" aria-expanded={adding} onClick={() => setAdding(!adding)}>
-            <Icon name={adding ? "X" : "Plus"} aria-hidden />
-            {adding ? "Cancel" : "Add app"}
-          </Button>
-        </div>
-        <p className="text-sm text-muted-foreground">
-          Agents use one command to find tools as needed. Only approved tools run without asking.
-        </p>
-        {adding && (
-          <div className="rounded-lg border border-border bg-card p-4">
-            <AddForm onAdded={onAdded} />
-          </div>
+      {health.data && (
+        <Verdict secondary={appsFirst} health={health.data} data={data} review={hasConnections ? review : undefined} />
+      )}
+    </>
+  );
+  return (
+    <>
+      {!appsFirst && report}
+      <section className={first ? "space-y-5" : "space-y-3"}>
+        {first ? (
+          <header className="space-y-2">
+            <h1 className="text-2xl font-semibold tracking-tight">Connect your first app</h1>
+            <p className="leading-relaxed text-muted-foreground">
+              Your agents can look things up in your apps and will ask before they change anything.
+            </p>
+          </header>
+        ) : (
+          <>
+            <div className="flex items-center justify-between gap-2">
+              {appsFirst ? (
+                <h1 className="text-2xl font-semibold tracking-tight">Your apps</h1>
+              ) : (
+                <h2 className="text-base font-semibold">Your apps</h2>
+              )}
+              <Button variant="outline" size="sm" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+                <Icon name={adding ? "X" : "Plus"} aria-hidden />
+                {adding ? "Cancel" : "Add app"}
+              </Button>
+            </div>
+            <p className="text-sm text-muted-foreground">Your agents ask first unless a tool is set to run freely.</p>
+          </>
         )}
+        {(first || adding) && <Picker data={data} onAdded={onAdded} review={review} />}
         {removed && (
           <p role="status" tabIndex={-1} ref={result}>
             {removed}
           </p>
         )}
         {added && !data.apps.some((a) => a.id === added) && <p role="status">Updating apps…</p>}
-        <div className="divide-y divide-border rounded-lg border border-border bg-card px-4">
-          {!data.apps.length && (
-            <p className="py-4 text-muted-foreground">No apps connected. Add an app or convert a BB connection below.</p>
-          )}
-          {data.apps.map((app) => (
-            <AppRow key={app.id} app={app} added={added === app.id} onRemoved={onRemoved} />
-          ))}
-        </div>
+        {!first && (
+          <div className="divide-y divide-border rounded-lg border border-border bg-card">
+            {data.apps.map((app) => (
+              <AppRow
+                key={app.id}
+                app={app}
+                added={added === app.id}
+                tried={data.requests.some((request) => request.appName === app.name)}
+                onRemoved={onRemoved}
+              />
+            ))}
+          </div>
+        )}
       </section>
-      <section
-        tabIndex={-1}
-        ref={connections}
-        className="scroll-mt-5 space-y-3 rounded-lg outline-offset-4 focus-visible:outline-ring"
-      >
-        <Connections connections={data.mcp} onAdded={onAdded} />
-      </section>
-      {health.data && <Chats health={health.data} />}
-      <Requests requests={data.requests} />
+      {appsFirst && report}
+      {hasConnections && (
+        <section
+          tabIndex={-1}
+          ref={connections}
+          className="scroll-mt-5 space-y-3 rounded-lg outline-offset-4 focus-visible:outline-ring"
+        >
+          <Connections first={first} connections={data.mcp} onAdded={onAdded} />
+        </section>
+      )}
+      {!first && <AgentSettings onAdded={onAdded} />}
+      {health.data && <Chats health={health.data} first={first} />}
+      {(!!data.requests.length || (!first && !appsFirst)) && <Requests requests={data.requests} />}
       <details className="group border-t border-border pt-4 pb-6 text-xs text-muted-foreground">
         <summary className="flex cursor-pointer list-none items-center gap-2 rounded-sm font-medium text-foreground focus-visible:ring-2 focus-visible:ring-ring">
           <Icon name="ChevronRight" aria-hidden className="size-4 group-open:rotate-90" />
           How CLI Manager works
         </summary>
         <div className="mt-4 space-y-4 leading-relaxed">
-          <section className="space-y-1">
-            <h3 className="font-medium text-foreground">Commands</h3>
-            <p>
-              Agents read a short guide for <code>bb cli-manager</code> (about {fmt(data.guideTokens)} tokens). Tokens measure
-              how much text fits in a chat. An agent can run <code>bb cli-manager find keywords</code> to look up a tool.
-            </p>
-            {!!data.commands.length && (
-              <>
-                <p className="mt-3">Agents use these commands directly, without a CLI Manager approval card.</p>
-                <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
-                  {data.commands.map((item) => (
-                    <li key={item.command}>
-                      {item.name} <code className="text-foreground">{item.command}</code>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </section>
+          {first ? (
+            <AgentSettings onAdded={onAdded} />
+          ) : (
+            <>
+              {health.data?.chatsChecked === 0 && <Comparison data={data} />}
+              <section className="space-y-1">
+                <h3 className="font-medium text-foreground">Commands</h3>
+                <p>
+                  Agents read a short guide for <code>bb cli-manager</code> (about {fmt(data.guideTokens)} tokens). Tokens
+                  measure how much text fits in a chat. An agent can run <code>bb cli-manager find keywords</code> to look up
+                  a tool.
+                </p>
+                {!!data.commands.length && (
+                  <>
+                    <p className="mt-3">Agents use these commands directly, without a CLI Manager approval card.</p>
+                    <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+                      {data.commands.map((item) => (
+                        <li key={item.command}>
+                          {item.name} <code className="text-foreground">{item.command}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </section>
+            </>
+          )}
           <section className="space-y-1">
             <h3 className="font-medium text-foreground">Sign-in</h3>
+            {data.hasBbConnections && (
+              <p>
+                When you convert an app, its login or key stays in BB. You don’t sign in again. BB lends CLI Manager a pass
+                for one hour. The pass stays in memory and is never saved to disk.
+              </p>
+            )}
             <p>
-              When you convert an app, its login or key stays in BB. You don’t sign in again. BB lends CLI Manager a pass for
-              one hour. The pass stays in memory and is never saved to disk.
-            </p>
-            <p>
-              When you add an app directly, you sign in once on the app’s own page if needed. BB stores that login encrypted on
-              your BB server.
+              When you add an app directly, you sign in once on the app’s own page if needed. BB stores that login encrypted
+              on your BB server.
             </p>
           </section>
           <section className="space-y-1">

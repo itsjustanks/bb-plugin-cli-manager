@@ -32,12 +32,22 @@ interface WorkerMessage {
 
 const WORKER = fileURLToPath(new URL("../worker.mjs", import.meta.url));
 
+/** `signedOut`: the app answered, but wants a sign-in or another key. */
+export class ConnectionError extends Error {
+  constructor(
+    message: string,
+    readonly signedOut: boolean,
+  ) {
+    super(message);
+  }
+}
+
 /**
  * Runs mcporter jobs for one app, each in its own process. `home` is private to
  * the app, so no app's sign-in or settings can be used for another.
  */
 export function connectTo(options: {
-  app: { id: string; name: string; through?: unknown };
+  app: { id: string; name: string; through?: unknown; key?: unknown };
   home: string;
   server: ServerDefinition;
   vaultPassword: () => Promise<string>;
@@ -50,13 +60,15 @@ export function connectTo(options: {
   const { app, home } = options;
   const signInHint = app.through
     ? `BB can't sign in to ${app.name}. The user can fix that in Settings → MCP connections.`
-    : `Not signed in to ${app.name}. Run \`bb cli-manager sign-in ${app.id}\`.`;
-  function explain(error = `${app.name} did not answer.`): string {
+    : app.key
+      ? `${app.name} didn't accept its key. Replace it on the CLI Manager page.`
+      : `Not signed in to ${app.name}. Run \`bb cli-manager sign-in ${app.id}\`.`;
+  function explain(error = `${app.name} did not answer.`): ConnectionError {
     const signedOut = /needs you to sign in|unauthori[sz]ed|\b401\b|oauth|invalid_token|authorization required/i.test(error);
     const text = signedOut ? `${signInHint} (${error})` : error;
-    // The user fixes a converted app's login in BB, so say so instead of offering a sign-in here.
-    if (!options.signal.aborted) options.onProblem({ signedOut: signedOut && !app.through, text });
-    return text;
+    // Only an app that signs in here can be fixed with a sign-in here.
+    if (!options.signal.aborted) options.onProblem({ signedOut: signedOut && !app.through && !app.key, text });
+    return new ConnectionError(text, signedOut);
   }
 
   async function work(
@@ -109,12 +121,13 @@ export function connectTo(options: {
       onMessage(last);
     }
     await closed;
-    return last.ok === undefined ? { ok: false, error: `The worker for ${app.name} stopped early. ${stderr}`.trim() } : last;
+    if (last.ok === undefined) last = { ok: false, error: `The worker for ${app.name} stopped early. ${stderr}`.trim() };
+    return last.error ? { ...last, error: hide(last.error, Object.values(secrets)) } : last;
   }
 
   async function tools(job: Job, onMessage?: (message: WorkerMessage) => void, signal?: AbortSignal): Promise<Tool[]> {
     const message = await work(job, onMessage, signal);
-    if (!message.ok || !message.tools) throw new Error(explain(message.error));
+    if (!message.ok || !message.tools) throw explain(message.error);
     return message.tools;
   }
 
@@ -128,10 +141,16 @@ export function connectTo(options: {
       if (message.ok) return { status: message.result?.isError ? "error" : "ok", text: resultText(message.result) };
       return sent
         ? { status: "unknown", text: message.error ?? "No answer." }
-        : { status: "unsent", text: explain(message.error) };
+        : { status: "unsent", text: explain(message.error).message };
     },
   };
 }
+
+/** An app may quote the key it refused, and agents read this. */
+const hide = (text: string, secrets: string[]) =>
+  secrets
+    .flatMap((secret) => [secret, secret.replace(/^(bearer|basic)\s+/i, "")])
+    .reduce((rest, secret) => rest.replaceAll(secret, "[hidden]"), text);
 
 function resultText(result: WorkerMessage["result"]): string {
   const parts = (result?.content ?? []).map((part) => part.text ?? `[${part.type}]`);

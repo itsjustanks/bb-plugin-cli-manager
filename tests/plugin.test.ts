@@ -361,7 +361,7 @@ const appsIn = async (world: World, threadId: string) =>
 
 test("the section shows an app's tools once it has been reached", async () => {
   const world = await setup();
-  expect(await appsIn(world, "thr_1")).toMatchObject([{ id: "searchatlas", tools: null, on: true }]);
+  expect(await appsIn(world, "thr_1")).toEqual([]); // the built-in app isn't theirs until it has worked
   await world.cli("find", "balance");
   expect(await appsIn(world, "thr_1")).toMatchObject([{ id: "searchatlas", tools: 8, on: true }]);
 });
@@ -374,6 +374,7 @@ test("an app switched off in one chat can't be used there, but still works in ot
     expect(await world.cli(...args)).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("switched Search Atlas off in this thread") });
   expect((await world.cli("list")).stdout).toContain("switched Search Atlas off");
   expect(world.calls()).toEqual([]);
+  await world.harness.behavior.runCli(["find", "balance"], { threadId: "thr_2" } as never);
   expect(await appsIn(world, "thr_1")).toMatchObject([{ on: false }]);
   expect(await appsIn(world, "thr_2")).toMatchObject([{ on: true }]);
   expect(await world.harness.behavior.runCli(["run", "searchatlas", "get_balance"], { threadId: "thr_2" } as never)).toMatchObject({ exitCode: 0 });

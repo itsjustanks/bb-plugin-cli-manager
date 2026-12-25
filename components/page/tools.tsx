@@ -133,7 +133,11 @@ function ToolList({ app, tools }: { app: PageApp; tools: PageTool[] }) {
     <section aria-label="App tools" className="space-y-2">
       <div className="flex flex-col gap-3 @min-[34rem]:flex-row">
         <div className="relative flex-1">
-          <Icon name="Search" aria-hidden className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Icon
+            name="Search"
+            aria-hidden
+            className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+          />
           <Input
             type="search"
             className="pl-9"
@@ -184,8 +188,14 @@ function ToolList({ app, tools }: { app: PageApp; tools: PageTool[] }) {
                 </option>
               ))}
             </select>
-            <Button variant="ghost" size="sm" className="gap-1 px-1.5" disabled={!current} onClick={() => setPage(current - 1)}>
-              <Icon name="ChevronLeft" aria-hidden /> Previous
+            <Button
+              variant="ghost"
+              size="sm"
+              className="gap-1 px-1.5"
+              disabled={!current}
+              onClick={() => setPage(current - 1)}
+            >
+              <Icon name="ChevronRight" className="rotate-180" aria-hidden /> Previous
             </Button>
             <Button
               variant="ghost"
@@ -255,7 +265,11 @@ export function Tools({ app }: { app: PageApp }) {
           <p>This app has no tools to show.</p>
         ) : (
           !app.problem &&
-          (app.login === "bb" ? <p>Tool list unavailable. Check the connection in Your apps.</p> : <SignIn app={app} />)
+          (app.login !== "own" || app.needsKey ? (
+            <p>Tool list unavailable. Check the connection in Your apps.</p>
+          ) : (
+            <SignIn app={app} />
+          ))
         ))}
     </>
   );

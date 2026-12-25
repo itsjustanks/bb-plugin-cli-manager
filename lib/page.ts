@@ -2,11 +2,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
-import type { App, createAppStore } from "./app-store";
+import type { App, AppAddress, createAppStore } from "./app-store";
 import type { createApprovals } from "./approvals";
-import { changeSchema, type Change } from "./change";
-import type { createConverter } from "./convert";
+import { changeSchema, type Change, type NewKey } from "./change";
+import { sameAddress, type createConverter } from "./convert";
 import type { Overview, PageTool, ToolDetail } from "./contract";
+import { APPROVED_ONLY, DIRECTORY } from "./directory";
 import { isFromUser } from "./from-user";
 import { isMarked, isOwnLookup, reasonToAsk, type Tool } from "./gate";
 import { firstSentence, messageOf, tokens } from "./text";
@@ -36,7 +37,13 @@ export function servePage(
     savedTools: (app: App) => Tool[] | null;
     refreshTools: (app: App) => Promise<Tool[]>;
     problemWith: (app: App) => string | null;
-    signInUrl: (app: App) => string;
+    /** Drops everything kept under a short name. */
+    forget: (id: string) => void;
+    needsKey: (app: App) => boolean;
+    exampleFor: (app: App) => string | null;
+    /** Tries the key first, and saves nothing when the app doesn't accept it. */
+    useKey: (app: AppAddress, key: NewKey) => Promise<void>;
+    signInUrl: (target: { app: string } | { new: string }) => string;
     knowsAddress: () => boolean;
     rememberAddress: (address: string) => Promise<void>;
     onChange: () => void;
@@ -49,8 +56,13 @@ export function servePage(
     app.builtIn ? [] : (savedTools(app) ?? []).filter((tool) => isOwnLookup(tool) && !app.lookups.has(tool.name));
 
   async function overview(): Promise<Overview> {
-    const { mcp, alsoInMcp } = await converter.connections();
-    const known = apps.list();
+    const { mcp, alsoInMcp, canRead, has } = await converter.connections();
+    const known = apps.list().filter((app) => apps.isTheirs(app));
+    const isKnown = (url: string) => known.some((app) => sameAddress(app.url, url));
+    const offered = [
+      ...DIRECTORY.map((app) => ({ ...app, target: { new: app.id } })),
+      ...apps.list().filter((app) => !apps.isTheirs(app)).map((app) => ({ ...app, about: app.about ?? "", target: { app: app.id } })),
+    ];
     const path = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
     return {
       knowsAddress: options.knowsAddress(),
@@ -64,13 +76,28 @@ export function servePage(
           tools: tools && { total: tools.length, free: tools.filter((tool) => !reasonToAsk(tool, app.lookups)).length },
           loadTokens: tools && tokens(JSON.stringify(tools.map(({ hints: _hints, ...tool }) => tool))),
           problem: options.problemWith(app),
-          login: app.through ? ("bb" as const) : ("own" as const),
+          login: app.through ? ("bb" as const) : app.key ? ("key" as const) : ("own" as const),
+          savedKey: app.key?.saved ?? null,
+          needsKey: options.needsKey(app),
+          example: options.exampleFor(app),
           lookupsToAllow: lookupsToAllow(app).length,
           builtIn: app.builtIn,
           alsoInMcp: alsoInMcp.has(app.id),
-          signInUrl: options.signInUrl(app),
+          signInUrl: options.signInUrl({ app: app.id }),
         };
       }),
+      directory: offered
+        .filter(({ url }) => !isKnown(url))
+        .map(({ id, name, url, about, target }) => ({
+          id,
+          name,
+          host: new URL(url).host,
+          about,
+          signInUrl: options.signInUrl(target),
+          inBb: has(url),
+        })),
+      approvedOnly: [...APPROVED_ONLY],
+      hasBbConnections: canRead,
       mcp,
       commands: READY_COMMANDS.filter(({ command }) => path.some((folder) => existsSync(join(folder, command)))),
       requests: approvals
@@ -110,12 +137,21 @@ export function servePage(
       const app = { ...converter.addressFor(change.name, change.url.trim()), name: change.name.trim() };
       const problem = apps.problemWith(app);
       if (problem) throw new Error(problem);
+      options.forget(app.id); // whatever an app that had this short name left behind
+      if (change.key) {
+        await options.useKey(app, change.key);
+        return app.id;
+      }
       apps.add(app);
       void options.refreshTools(apps.get(app.id)).catch(() => {}); // works at once if it has no login
       return app.id;
     }
     if (change.do === "convert") return await converter.convert(change.connection);
     const app = apps.get(change.app);
+    if (change.do === "set-key") {
+      if (app.through || app.builtIn) throw new Error(`${app.name} doesn't use a key here.`);
+      await options.useKey(app, change.key);
+    }
     if (change.do === "remove" || change.do === "move-back") await converter.remove(app);
     if (change.do === "allow-lookups") apps.setRules(app.id, lookupsToAllow(app).map(({ name }) => name), true);
     if (change.do === "refresh") await options.refreshTools(app).catch(() => {}); // the page shows what went wrong
