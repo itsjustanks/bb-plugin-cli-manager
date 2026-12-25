@@ -16,6 +16,10 @@ const ANSWER_WITHIN = 45_000;
 const PATIENCE = 4_000;
 const FRESH = MINUTE;
 const REFRESH = 2 * MINUTE;
+/** An open chat shows its count under the message box, so that one keeps up with the agent. */
+const CHAT_REFRESH = MINUTE / 3;
+/** How often a chat's records are looked for on the machines that had none. */
+const LOOK_AGAIN = 10 * MINUTE;
 const SETTLE = 1_000;
 /** A chat that is busy writes on while it is read, so there is always a little left. */
 const NEARLY_DONE = 2_000_000;
@@ -41,6 +45,8 @@ interface Report {
   /** Everything was read once, so a small catch-up later doesn't count as reading. */
   done: boolean;
   readAt: number;
+  /** When all machines were last asked. */
+  askedAllAt: number;
   running: Promise<void> | null;
 }
 interface Chat {
@@ -135,7 +141,8 @@ export function createTokenUse(
   const agentIds = new Map<string, { ids: string[]; updatedAt: number; at: number }>();
   async function agentIdsOf(threadId: string, updatedAt = Date.now()): Promise<string[]> {
     const known = agentIds.get(threadId);
-    if (known && (known.updatedAt >= updatedAt || Date.now() - known.at < 10 * MINUTE)) return known.ids;
+    // A chat that just began has none yet, and gets one within seconds.
+    if (known && (known.updatedAt >= updatedAt || (known.ids.length > 0 && Date.now() - known.at < 10 * MINUTE))) return known.ids;
     const events = await bb.sdk.threads.events.list({ threadId, types: ["thread/identity"], order: "desc", limit: MAX_EVENTS });
     const ids = [...new Set(events.map(({ data }) => (data as { providerThreadId?: unknown }).providerThreadId).filter((id) => typeof id === "string"))];
     agentIds.set(threadId, { ids, updatedAt, at: Date.now() });
@@ -186,11 +193,15 @@ export function createTokenUse(
     if (sessions?.length === 0) return;
     const hosts = (await bb.sdk.hosts.list()).filter(({ status, kind, lastSeenAt }) => status === "connected" || (kind !== "cloud" && (lastSeenAt ?? 0) >= since));
     for (const id of report.machines.keys()) if (!hosts.some((host) => host.id === id)) report.machines.delete(id);
+    const hasSome = sessions !== null && [...report.machines.values()].some(({ use }) => use?.tokens);
+    const askAll = !hasSome || Date.now() - report.askedAllAt > LOOK_AGAIN;
+    if (askAll) report.askedAllAt = Date.now();
     const looking = sessions ? null : findChats(since).then(options.onChange, (error: unknown) => bb.log.warn(`could not match chats: ${messageOf(error)}`));
     await Promise.all(
       hosts.map(async ({ id, name, kind, status }) => {
         let machine = report.machines.get(id);
         if (!machine) report.machines.set(id, (machine = { name, left: 0, size: 0, use: null, problem: null }));
+        if (!askAll && machine.use?.tokens === 0) return;
         if (status !== "connected") {
           machine.problem = "It isn’t connected.";
           return;
@@ -205,13 +216,15 @@ export function createTokenUse(
   }
 
   function refresh(report: Report): Promise<void> {
+    const figures = () => `${report.done} ${[...report.machines.values()].map(({ use, problem }) => `${use?.tokens} ${problem}`)}`;
+    const before = figures();
     return (report.running ??= read(report)
       .then(() => void (report.done = true))
       .catch((error: unknown) => bb.log.warn(`could not add up token use: ${messageOf(error)}`))
       .finally(() => {
         report.running = null;
         report.readAt = Date.now();
-        if (!signal.aborted) options.onChange();
+        if (!signal.aborted && figures() !== before) options.onChange();
       }));
   }
 
@@ -220,7 +233,7 @@ export function createTokenUse(
     let report = reports.get(id);
     if (!report) {
       if (reports.size >= MAX_REPORTS) reports.delete(reports.keys().next().value!);
-      reports.set(id, (report = { days, threadId, machines: new Map(), done: false, readAt: 0, running: null }));
+      reports.set(id, (report = { days, threadId, machines: new Map(), done: false, readAt: 0, askedAllAt: 0, running: null }));
     }
     return report;
   }
@@ -267,10 +280,11 @@ export function createTokenUse(
     /** Keeps a report up to date while someone looks at it. */
     async watch(days: number | null, threadId: string | null, watching: AbortSignal): Promise<void> {
       const report = reportFor(days ?? CHAT_DAYS, threadId);
+      const every = threadId ? CHAT_REFRESH : REFRESH;
       // Right after a restart BB resumes watching before it lets a plugin reach the machines.
-      for (let wait = SETTLE; !watching.aborted; wait = REFRESH) {
+      for (let wait = SETTLE; !watching.aborted; wait = every) {
         await pause(wait, watching);
-        if (!watching.aborted && Date.now() - report.readAt > FRESH) await refresh(report);
+        if (!watching.aborted && Date.now() - report.readAt > every / 2) await refresh(report);
       }
     },
   };

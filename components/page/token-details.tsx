@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useBbNavigate } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { SettingsSection } from "@/components/ui/settings-section";
-import type { UseGroup } from "@/lib/contract";
+import type { UseGroup, UseSummary } from "@/lib/contract";
 import { fmt, numberOf } from "./space";
 
 type Group = UseGroup["id"];
@@ -19,6 +19,42 @@ export const groupNames = {
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 3 });
 export const amount = (n: number) => compact.format(n);
+const long = new Intl.NumberFormat("en", { notation: "compact", compactDisplay: "long", maximumSignificantDigits: 3 });
+export const longAmount = (n: number) => long.format(n);
+
+export function percent(part: number, total: number) {
+  const share = total ? (part * 100) / total : 0;
+  if (share > 0 && share < 0.1) return "<0.1%";
+  if (share >= 99.5 && share < 100) return ">99%";
+  return `${Number(share.toFixed(share < 10 ? 1 : 0))}%`;
+}
+
+export const repeatReads = (use: UseSummary) =>
+  use.cached >= 0 && use.cached <= use.tokens
+    ? `${percent(use.cached, use.tokens)} of these tokens were repeat reads, which usually cost much less.`
+    : "Repeat reads usually cost much less.";
+
+export function GroupBars({ use }: { use: UseSummary }) {
+  return (
+    <dl aria-label="Tokens by group" className="space-y-3 text-xs tabular-nums">
+      {use.groups.map(({ id, tokens }) => (
+        <div key={id} className="flex items-center gap-2">
+          <dt className="w-21 shrink-0">{groupNames[id]}</dt>
+          <dd className="flex min-w-0 flex-1 items-center gap-2">
+            <span aria-hidden className="h-2 flex-1 overflow-hidden rounded-sm bg-muted">
+              <span
+                className="block h-full rounded-sm bg-[var(--timeline-accent)]"
+                style={{ width: `${(tokens * 100) / (use.groups[0]?.tokens || 1)}%`, minWidth: tokens ? 2 : 0 }}
+              />
+            </span>
+            <span className="w-14 text-right font-medium">{amount(tokens)}</span>
+            <span className="w-11 text-right text-muted-foreground">{percent(tokens, use.tokens)}</span>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 export function TokenDetails({ groups }: { groups: UseGroup[] }) {
   const [selected, setSelected] = useState<Group>();

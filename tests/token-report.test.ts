@@ -57,6 +57,7 @@ type Answer = { left: number; size: number; use: MachineUse } | Error;
 async function setup(answers: Record<string, (call: { input: any; count: number }) => Answer | Promise<Answer>>) {
   const now = Date.now();
   const calls: Array<{ hostId: string; input: any }> = [];
+  const started = new Set<string>();
   const threads = [
     { id: "thr_1", title: "Launch", titleFallback: null, updatedAt: now, archivedAt: null },
     { id: "thr_2", title: null, titleFallback: "Old plan", updatedAt: now, archivedAt: now },
@@ -82,7 +83,7 @@ async function setup(answers: Record<string, (call: { input: any; count: number 
       },
       threads: {
         list: async ({ archived }: { archived?: boolean }) => threads.filter(({ archivedAt }) => (archivedAt !== null) === archived),
-        events: { list: async ({ threadId, limit }: { threadId: string; limit: number }) => limit > 100 ? Promise.reject(new Error("limit cannot exceed 100")) : (threadId === "thr_1" ? [{ data: { providerThreadId: "cx-1" } }, { data: { providerThreadId: "cx-1" } }] : threadId === "thr_2" ? [{ data: { providerThreadId: "cx-2" } }] : []) },
+        events: { list: async ({ threadId, limit }: { threadId: string; limit: number }) => limit > 100 ? Promise.reject(new Error("limit cannot exceed 100")) : (threadId === "thr_1" ? [{ data: { providerThreadId: "cx-1" } }, { data: { providerThreadId: "cx-1" } }] : threadId === "thr_2" || started.has(threadId) ? [{ data: { providerThreadId: "cx-2" } }] : []) },
       },
       plugins: { callRpc: async () => ({ connections: [{ id: "c", slug: "acme_work", name: "Composio · Work", url: "https://x.test", enabled: true, homeProjectId: null, headerNames: [], projects: [] }], projects: [] }) },
     } as never,
@@ -91,6 +92,7 @@ async function setup(answers: Record<string, (call: { input: any; count: number 
   await createPlugin([], () => ({ command: "false" }) as never)(bb);
   return {
     calls,
+    started,
     threads,
     harness,
     all: (days = 7) => harness.behavior.callRpc("tokenUse", { days }) as Promise<TokenUse>,
@@ -129,6 +131,39 @@ test("one chat reads only its own records, and a chat without any reads nothing"
   expect(world.calls).toEqual([{ hostId: "host_1", input: { days: 30, sessions: ["cx-1"], ms: expect.any(Number), apps: {} } }]);
   expect(await world.chat("thr_none")).toEqual({ reading: { done: true, part: 1 }, use: null });
   expect(world.calls).toHaveLength(1);
+});
+
+test("a chat's later reads only ask the machine that has its records, and look everywhere now and then", async () => {
+  const has = (tokens: number) => () => ({ left: 0, size: 10, use: use(tokens ? [row("work", "ls", tokens, 1)] : []) });
+  const world = await setup({ host_1: has(0), host_2: has(7) });
+  const start = Date.now();
+  const asked = async (minutes: number) => {
+    vi.spyOn(Date, "now").mockReturnValue(start + minutes * 60_000);
+    world.calls.length = 0;
+    await world.chat("thr_1");
+    await vi.waitFor(() => expect(world.calls.at(-1)?.hostId).toBe("host_2"));
+    await new Promise((resolve) => setTimeout(resolve, 50)); // it notes the time when it is done
+    return world.calls.map(({ hostId }) => hostId);
+  };
+  try {
+    expect(await asked(0)).toEqual(["host_1", "host_2"]);
+    expect(await asked(2)).toEqual(["host_2"]);
+    expect(await asked(13)).toEqual(["host_1", "host_2"]);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+test("a chat that has only just begun is found as soon as its agent has an id", async () => {
+  const world = await setup({ host_1: () => ({ left: 0, size: 10, use: use([row("talk", "Replies", 5)]) }) });
+  expect((await world.chat("thr_new")).use).toBeNull();
+  world.started.add("thr_new");
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+  try {
+    await vi.waitFor(async () => expect((await world.chat("thr_new")).use?.tokens).toBe(5));
+  } finally {
+    vi.restoreAllMocks();
+  }
 });
 
 test("a machine that never gets further isn't asked forever", async () => {

@@ -21,7 +21,8 @@ script, and only the result goes into the chat.
   the cause is loaded tools, the setup or the conversation itself.
 - **See what uses your tokens.** A page shows which skills, connectors, tools and
   chats your Claude and Codex agents spend the most on, and which skills they load
-  at every step and never use. Your messages stay on the machine they are on.
+  at every step and never use. Each chat also shows its count under the message box.
+  Your messages stay on the machine they are on.
 - **You decide what runs.** Reviewed lookups run at once. Anything else shows you
   a card first, and runs only if you press **Approve once**. In a new app, every
   tool asks until you say it can run freely.

@@ -43,6 +43,12 @@ export function createPlugin(
         description: "Apps send you back here after you sign in. Filled in the first time you open the CLI Manager page.",
         default: "",
       },
+      tokenCount: {
+        type: "boolean",
+        label: "Token count under the message box",
+        description: "Shows how many tokens the chat used in the last 30 days, and on what.",
+        default: true,
+      },
       vaultKey: {
         type: "string",
         secret: true,

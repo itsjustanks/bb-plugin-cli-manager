@@ -119,6 +119,10 @@ skills, connectors, tools, commands and instructions, and which chats. Every cha
 has a page of its own. The whole chat is read again at each step, so one long text can
 cost its size a hundred times over.
 
+The same count is **under the message box** of each chat, before the context circle.
+It keeps up while the agent works. Click it to see what used the tokens. To hide it,
+switch off **Token count under the message box** in CLI Manager's settings.
+
 - A skill or connector has two costs. Its **description** is read at every step, used
   or not. The other cost comes when it is **used**. The page also lists those that
   are never used.
@@ -130,8 +134,8 @@ cost its size a hundred times over.
 - The records are read on the machine they are on. Only names and sizes leave it, never
   a message. Names include those of your skills, connectors, instruction files and
   the programs in commands, such as `git status`, without what they were given.
-- Nothing is read until you open the page, or a chat's CLI Manager section. That
-  section reads only the records of its own chat. After that, only what is new is read.
+- Opening a chat reads only the records of that chat. The records of all chats are read
+  only when you open the page. After that, only what is new is read.
 
 ## What asks first
 
@@ -205,6 +209,7 @@ not a lock like the approval card.
 - `lib/chat-health.ts`: which chats keep running out of room, and why
 - `host/entry.ts`, `lib/use/`: reads the agents' records on each machine and counts what used the tokens
 - `lib/token-use.ts`: adds up the machines and finds the chat for each record
+- `components/chat-count.tsx`: the count under the message box
 - `lib/connection.ts`, `worker.mjs`: runs mcporter, one process per job or script, one private folder per app
 
 ## Checks

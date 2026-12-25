@@ -7,7 +7,7 @@ import type { TokenUse, UseSummary } from "@/lib/contract";
 import { useChatTokenUse, useTokenUse } from "./data";
 import { ReadStatus } from "./shared";
 import { fmt, numberOf } from "./space";
-import { amount, groupNames, TokenDetails } from "./token-details";
+import { amount, GroupBars, groupNames, longAmount, percent, repeatReads, TokenDetails } from "./token-details";
 
 type Days = 7 | 30;
 
@@ -146,15 +146,6 @@ function Report({
   );
 }
 
-function percent(part: number, total: number) {
-  const share = total ? (part * 100) / total : 0;
-  if (share > 0 && share < 0.1) return "<0.1%";
-  if (share >= 99.5 && share < 100) return ">99%";
-  return `${Number(share.toFixed(share < 10 ? 1 : 0))}%`;
-}
-
-const longAmount = new Intl.NumberFormat("en", { notation: "compact", compactDisplay: "long", maximumSignificantDigits: 3 });
-
 function Overview({ use }: { use: UseSummary }) {
   const top = use.groups[0];
   return (
@@ -166,34 +157,15 @@ function Overview({ use }: { use: UseSummary }) {
             : "The largest share of tokens couldn’t be traced."}
         </h1>
         <p>
-          Agents read <strong className="font-semibold">{longAmount.format(use.tokens)} tokens</strong> over{" "}
+          Agents read <strong className="font-semibold">{longAmount(use.tokens)} tokens</strong> over{" "}
           {numberOf(use.steps, "step")}.
         </p>
         <p className="text-muted-foreground">
-          Each step counts the chat again.{" "}
-          {use.cached >= 0 && use.cached <= use.tokens
-            ? `${percent(use.cached, use.tokens)} of these tokens were repeat reads, which usually cost much less.`
-            : "Repeat reads usually cost much less."}
+          Each step counts the chat again. {repeatReads(use)}
         </p>
         <p className="text-xs text-muted-foreground">The total is exact. How it splits is a close estimate.</p>
       </div>
-      <dl aria-label="Tokens by group" className="space-y-3 text-xs tabular-nums">
-        {use.groups.map(({ id, tokens }) => (
-          <div key={id} className="flex items-center gap-2">
-            <dt className="w-21 shrink-0">{groupNames[id]}</dt>
-            <dd className="flex min-w-0 flex-1 items-center gap-2">
-              <span aria-hidden className="h-2 flex-1 overflow-hidden rounded-sm bg-muted">
-                <span
-                  className="block h-full rounded-sm bg-[var(--timeline-accent)]"
-                  style={{ width: `${(tokens * 100) / (top.tokens || 1)}%`, minWidth: tokens ? 2 : 0 }}
-                />
-              </span>
-              <span className="w-14 text-right font-medium">{amount(tokens)}</span>
-              <span className="w-11 text-right text-muted-foreground">{percent(tokens, use.tokens)}</span>
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <GroupBars use={use} />
     </header>
   );
 }

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { definePluginApp, experimental_THREAD_INFO_SECTION_GROUPS as SECTION_GROUPS } from "@get-bb/plugin-sdk/app";
 import type { PluginPendingInteractionProps } from "@get-bb/plugin-sdk/app";
+import { ChatCount } from "@/components/chat-count";
 import { ManagerPage, useWaitingBadge } from "@/components/page";
 import { ThreadApps } from "@/components/thread-apps";
 import { Button } from "@/components/ui/button";
@@ -102,6 +103,7 @@ export default definePluginApp((app) => {
     component: ManagerPage, experimental_useBadge: useWaitingBadge,
   });
   app.slots.pendingInteraction({ id: "approval", component: ApprovalCard });
+  app.composer.customize({ id: "tokens", scopes: ["thread"], banners: [{ id: "count", chrome: "bare", component: ChatCount }] });
   // Next to BB's own MCP connections, in the card beside the chat and in the Info tab.
   const place = { id: "apps", group: SECTION_GROUPS.related, order: 31 };
   app.slots.experimental_threadContextItem({
