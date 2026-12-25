@@ -129,7 +129,7 @@ test("new users see the picker first and no empty diagnostics, connections or re
   const { slot, button } = await show({ apps: [], directory, hasBbConnections: false });
   expect(slot.getAllByRole("link")).toHaveLength(8);
   expect(slot.getByRole("searchbox", { name: "Search apps" })).toBeTruthy();
-  expect(slot.queryByText(/tokens|MCP|chat space|Recent requests|BB connections/i)).toBeNull();
+  expect(slot.queryByText(/\d tokens|MCP|chat space|Recent requests|BB connections/i)).toBeNull();
   expect(slot.queryByRole("figure")).toBeNull();
   fireEvent.click(button(/Show all/));
   expect(slot.getAllByRole("link")).toHaveLength(11);
@@ -571,7 +571,7 @@ test("first app stays ahead of chats in trouble and no tool costs appear", async
     ],
   });
   expect(await slot.findByText("Quarterly plan")).toBeTruthy();
-  expect(slot.queryByText(/tokens|MCP/i)).toBeNull();
+  expect(slot.queryByText(/\d tokens|MCP/i)).toBeNull();
   expect(slot.getAllByRole("heading")[0].textContent).toBe("Connect your first app");
 });
 

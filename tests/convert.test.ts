@@ -193,6 +193,13 @@ test("lookups can be allowed in one go, but never ones that may spend credits, t
   expect((await world.cli("show", "keyed", "get_balance")).stdout).toContain("Asks the user first");
 });
 
+test("agents hear what a converted app was called before", async () => {
+  const world = await setup([fake("acme_personal", { name: "Personal", headerNames: ["x-key"] })]);
+  await world.change({ do: "convert", connection: "mcpc_acme_personal" });
+  const told = world.harness.inspection.registrations.instructionProvider!({ threadId: "thr_1", projectId: "proj_1" });
+  expect(told).toContain("before that the MCP connection acme_personal)");
+});
+
 test("two accounts at one address stay apart", async () => {
   const url = "https://shared.test/mcp";
   const world = await setup([fake("work", { url, headerNames: ["x-key"] }), fake("home", { url, headerNames: ["x-key"] })]);

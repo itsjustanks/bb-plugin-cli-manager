@@ -28,6 +28,7 @@
       "icon": "Terminal"
     },
     "server": "./server.ts",
+    "host": "./host/entry.ts",
     "app": "./app.tsx"
   },
   "bbMarketplace": {

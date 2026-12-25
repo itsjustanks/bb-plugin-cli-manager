@@ -112,6 +112,27 @@ them: the conversation, loaded MCP tools, or the setup every chat starts with.
 Converting helps only with loaded tools. A chat in trouble in the last six hours
 also shows this beside it.
 
+## What uses your tokens
+
+**Tokens** on the page shows what your agents read in the last 7 or 30 days: which
+skills, connectors, tools, commands and instructions, and which chats. Every chat also
+has a page of its own. The whole chat is read again at each step, so one long text can
+cost its size a hundred times over.
+
+- A skill or connector has two costs. Its **description** is read at every step, used
+  or not. The other cost comes when it is **used**. The page also lists those that
+  are never used.
+- The figures come from the records Claude Code and Codex keep on each machine that is
+  connected to BB. Other agents aren't counted.
+- The totals are exact: the agents' records have the size of every request. How a
+  request splits into parts is worked out from the length of each text, so a single
+  line can be off by some percent. What can't be explained is shown as such.
+- The records are read on the machine they are on. Only names and sizes leave it, never
+  a message. Names include those of your skills, connectors, instruction files and
+  the programs in commands, such as `git status`, without what they were given.
+- Nothing is read until you open the page, or a chat's CLI Manager section. That
+  section reads only the records of its own chat. After that, only what is new is read.
+
 ## What asks first
 
 A tool runs at once only if somebody reviewed it and the app itself doesn't mark
@@ -182,6 +203,8 @@ not a lock like the approval card.
 - `lib/app-key.ts`, `lib/env-catalog.ts`: apps that use a key
 - `lib/bb-mcp.ts`, `lib/convert.ts`: BB's own MCP connections, what to do about each, and moving them here and back
 - `lib/chat-health.ts`: which chats keep running out of room, and why
+- `host/entry.ts`, `lib/use/`: reads the agents' records on each machine and counts what used the tokens
+- `lib/token-use.ts`: adds up the machines and finds the chat for each record
 - `lib/connection.ts`, `worker.mjs`: runs mcporter, one process per job or script, one private folder per app
 
 ## Checks

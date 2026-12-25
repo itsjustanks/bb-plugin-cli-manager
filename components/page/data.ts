@@ -27,9 +27,15 @@ export function useOverview() {
 }
 
 export const useTools = (app: string) => useRpcQuery({ contract: rpcContract, method: "tools", input: { app } });
-export const useTool = (app: string, tool: string) => useRpcQuery({ contract: rpcContract, method: "tool", input: { app, tool } });
+export const useTool = (app: string, tool: string) =>
+  useRpcQuery({ contract: rpcContract, method: "tool", input: { app, tool } });
 
 export const useHealth = () => useRpcQuery({ contract: rpcContract, method: "health", input: null });
 export const useOutside = () => useRpcQuery({ contract: rpcContract, method: "outside", input: null });
 
 export const useSavedKeys = () => useRpcQuery({ contract: rpcContract, method: "savedKeys", input: null });
+
+// The server invalidates the token-use tag as more records arrive.
+export const useTokenUse = (days: 7 | 30) => useRpcQuery({ contract: rpcContract, method: "tokenUse", input: { days } });
+export const useChatTokenUse = (threadId: string) =>
+  useRpcQuery({ contract: rpcContract, method: "chatTokenUse", input: { threadId } });

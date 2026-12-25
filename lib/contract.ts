@@ -139,6 +139,75 @@ const machineSettings = z.object({
 });
 export type MachineSettings = z.infer<typeof machineSettings>;
 
+const useItem = z.object({
+  name: z.string(),
+  /** How often agents used it. 0 for text that is only there, such as an instruction file. */
+  uses: z.number(),
+  /** Tokens of its description, which sits in the chat at every step, used or not. Only skills, connectors and tools have one. */
+  loaded: z.number(),
+  /** Tokens of the text itself, or of what it was given and gave back. */
+  used: z.number(),
+});
+export type UseItem = z.infer<typeof useItem>;
+
+const useGroup = z.object({
+  /**
+   * `talk`: messages, summaries, thinking and replies. `setup`: the system prompt and instruction files.
+   * `work`: commands and the files they read. `skills`, `apps` (connectors) and `tools` (the agent's and BB's own).
+   * `unknown`: what the agent's records don't explain.
+   */
+  id: z.enum(["talk", "setup", "work", "skills", "apps", "tools", "unknown"]),
+  tokens: z.number(),
+  /** The largest, then the largest of those that were never used. */
+  items: z.array(useItem),
+  /** What didn't fit in `items`. */
+  more: z.object({ count: z.number(), tokens: z.number() }).nullable(),
+  /** Skills, connectors or tools that were described at every step and never used. */
+  idle: z.object({ count: z.number(), tokens: z.number() }).nullable(),
+});
+export type UseGroup = z.infer<typeof useGroup>;
+
+const useSummary = z.object({
+  /** Every token the models read. The whole chat is read again at each step, so one text counts many times. */
+  tokens: z.number(),
+  /** The part they had just read, which providers usually charge far less for. */
+  cached: z.number(),
+  /** How often a model was asked for its next step. */
+  steps: z.number(),
+  /** Largest first. */
+  groups: z.array(useGroup),
+});
+export type UseSummary = z.infer<typeof useSummary>;
+
+const chatUse = z.object({
+  /** Null for everything that ran outside a BB chat, together. */
+  threadId: z.string().nullable(),
+  title: z.string(),
+  agents: z.array(z.enum(["Claude", "Codex"])),
+  tokens: z.number(),
+  steps: z.number(),
+  lastAt: z.number(),
+  /** Largest first. */
+  groups: z.array(useGroup.pick({ id: true, tokens: true })),
+});
+export type ChatUse = z.infer<typeof chatUse>;
+
+/** Whether the agents' records are still being read, and how far that is, from 0 to 1. What is known so far shows meanwhile. */
+const reading = z.object({ done: z.boolean(), part: z.number() });
+
+const tokenUse = z.object({
+  days: z.number(),
+  reading,
+  /** Null until something was read, and when no agent ran in these days. */
+  total: useSummary.nullable(),
+  /** The ones that used the most, largest first. */
+  chats: z.array(chatUse),
+  moreChats: z.object({ count: z.number(), tokens: z.number() }).nullable(),
+  /** Machines that couldn't be read, with the reason. */
+  problems: z.array(z.object({ machine: z.string(), text: z.string() })),
+});
+export type TokenUse = z.infer<typeof tokenUse>;
+
 const readyCommand = z.object({ command: z.string(), name: z.string() });
 
 const pastRequest = z.object({
@@ -199,6 +268,10 @@ export const rpcContract = {
   health: { input: z.null(), output: health },
   /** The same for one chat. Null when it is fine. */
   chat: { input: z.object({ threadId: z.string() }).strict(), output: chatHealth.nullable() },
+  /** What the models read in the last days, by skill, connector and so on, over all chats. */
+  tokenUse: { input: z.object({ days: z.union([z.literal(7), z.literal(30)]) }).strict(), output: tokenUse, tags: () => ["token-use"] },
+  /** The same for one chat, over the last 30 days. */
+  chatTokenUse: { input: z.object({ threadId: z.string() }).strict(), output: z.object({ reading, use: useSummary.nullable() }), tags: () => ["token-use"] },
   /** Connections in the agents' own settings, on every machine that is online. Slower, so only read it when asked. */
   outside: { input: z.null(), output: z.object({ machines: z.array(machineSettings) }) },
   /** Names of the keys in the Env Catalog plugin, never their values. Null without that plugin. */

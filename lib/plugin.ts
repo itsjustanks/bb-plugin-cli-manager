@@ -22,6 +22,7 @@ import { servePage } from "./page";
 import { PAGE_PATH, serveSignIn, signInLink } from "./sign-in";
 import { signature } from "./signature";
 import { clip, firstSentence, messageOf, plainName } from "./text";
+import { createTokenUse, type NameOf } from "./token-use";
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -81,6 +82,12 @@ export function createPlugin(
     const mcp = createBbMcp(bb, { askForPass: forTests.askForPass ?? askBbForPass, onChange: showChanges, signal });
     const converter = createConverter({ mcp, apps, refreshTools: (app) => refreshTools(app) });
     const health = createChatHealth(bb, showChanges);
+    const tokenUse = createTokenUse(bb, {
+      scripts: () => Object.fromEntries(apps.list().map(({ id }) => [nameInScript(id), id])),
+      names: namesInRecords,
+      onChange: () => bb.rpc.experimental_invalidate(["token-use"]),
+      signal,
+    });
     const judge = createJudge();
     const approvals = createApprovals(bb, { directory: join(directory, "requests"), signal, tell, onChange: () => showChanges() });
     const keys = createKeyStore(apps.folder, vaultPassword);
@@ -105,6 +112,17 @@ export function createPlugin(
           showChanges();
         },
       });
+
+    /** Agents' records call a connection by its short name, and an app in CLI Manager by its id. */
+    async function namesInRecords(): Promise<NameOf> {
+      const connections = new Map((await mcp.list()).connections.map(({ slug, name }) => [slug, name]));
+      return ({ group, name }) => {
+        if (group !== "apps") return name;
+        if (name === "codex_apps") return "Codex’s own connectors";
+        const id = /^cli:(.+)/.exec(name)?.[1];
+        return id ? `CLI Manager · ${apps.list().find((app) => app.id === id)?.name ?? id}` : (connections.get(name) ?? name);
+      };
+    }
 
     const exampleFor = (app: App) => app.example ?? DIRECTORY.find(({ url }) => sameAddress(url, app.url))?.example ?? null;
 
@@ -172,6 +190,8 @@ export function createPlugin(
       waiting: () => approvals.openRequests().filter(({ state }) => state === "waiting").length,
       health: () => health.all(),
       chat: ({ threadId }) => health.ofChat(threadId).catch(() => null),
+      tokenUse: ({ days }) => tokenUse.ofAll(days),
+      chatTokenUse: ({ threadId }) => tokenUse.ofChat(threadId),
       outside: async () => ({ machines: await converter.outside() }),
       savedKeys: async () => ({ keys: await envCatalog.names() }),
       tools: ({ app }) => ({ tools: page.tools(app) }),
@@ -195,7 +215,16 @@ export function createPlugin(
         return null;
       },
     });
-    bb.events.on("thread.deleted", ({ thread }) => apps.forgetThread(thread.id));
+    for (const method of ["tokenUse", "chatTokenUse"] as const) {
+      bb.rpc.experimental_whileWatched(method, (read, watching) => {
+        const { days = null, threadId = null } = "input" in read ? (read.input as { days?: number; threadId?: string }) : {};
+        return tokenUse.watch(days, threadId, watching);
+      });
+    }
+    bb.events.on("thread.deleted", ({ thread }) => {
+      apps.forgetThread(thread.id);
+      tokenUse.forgetThread(thread.id);
+    });
 
     // A new project starts with every BB connection on, so switch the converted ones off there too.
     const covered = new Set<string>();
@@ -213,7 +242,13 @@ export function createPlugin(
     bb.agents.contributeInstructions(({ threadId }) => {
       const ready = apps.list().filter((app) => apps.isOn(app.id, threadId) && savedTools(app));
       if (ready.length === 0) return null;
-      const names = ready.map(({ id, name }) => (name.toLowerCase() === id ? id : `${name} (${id})`)).join(", ");
+      // The user's own instructions may still call a converted app by its name as an MCP connection.
+      const names = ready
+        .map(({ id, name, through }) => {
+          const notes = [name.toLowerCase() === id ? "" : id, through && through.slug !== id ? `before that the MCP connection ${through.slug}` : ""].filter(Boolean);
+          return notes.length > 0 ? `${name} (${notes.join(", ")})` : name;
+        })
+        .join(", ");
       return `Apps in CLI Manager: ${names}. They are not among your MCP tools. Find their tools with \`bb cli-manager find <words>\`, then do the job in one script with \`bb cli-manager code '<javascript>'\`. The cli-manager skill has the rest.`;
     });
 

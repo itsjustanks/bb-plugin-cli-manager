@@ -19,6 +19,9 @@ script, and only the result goes into the chat.
   already has. **Undo conversion** puts it back.
 - **A check on your chats.** See which chats keep running out of room, and whether
   the cause is loaded tools, the setup or the conversation itself.
+- **See what uses your tokens.** A page shows which skills, connectors, tools and
+  chats your Claude and Codex agents spend the most on, and which skills they load
+  at every step and never use. Your messages stay on the machine they are on.
 - **You decide what runs.** Reviewed lookups run at once. Anything else shows you
   a card first, and runs only if you press **Approve once**. In a new app, every
   tool asks until you say it can run freely.

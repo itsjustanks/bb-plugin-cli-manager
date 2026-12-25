@@ -11,6 +11,8 @@ import {
   useBbNavigate,
 } from "@get-bb/plugin-sdk/app";
 import { advice, Breakdown, numberOf, verdict } from "./page/space";
+import { useChatTokenUse } from "./page/data";
+import { amount, groupNames } from "./page/token-details";
 import { ReadStatus } from "./page/shared";
 import { Switch } from "@/components/ui/switch";
 import { rpcContract, type ThreadApp } from "@/lib/contract";
@@ -89,6 +91,7 @@ export function ThreadApps({ threadId, place }: { threadId: string; place: "card
             )}
           </div>
         )}
+        {(items.length > 0 || issue) && <ChatTokens threadId={threadId} />}
         {chat.error && <ReadStatus query={chat} what="chat space" />}
         <ReadStatus query={apps} what="apps" />
         {items.length > 0 && (
@@ -104,6 +107,26 @@ export function ThreadApps({ threadId, place }: { threadId: string; place: "card
         </p>
       )}
     </InfoSection>
+  );
+}
+
+// Keep the read inside the section body so a hidden section never requests a breakdown.
+function ChatTokens({ threadId }: { threadId: string }) {
+  const navigate = useBbNavigate();
+  const { data } = useChatTokenUse(threadId);
+  const top = data?.use?.groups[0];
+  if (!data?.use?.tokens || !top) return null;
+  return (
+    <button
+      type="button"
+      className={LINK + " px-2 text-left"}
+      onClick={() => navigate.toPluginPanel("home", { subPath: `tokens/${threadId}` })}
+    >
+      {amount(data.use.tokens)} tokens{data.reading.done ? "" : " so far"} · {groupNames[top.id]}{" "}
+      {Math.round((100 * top.tokens) / data.use.tokens)}%
+      <span className="sr-only"> in the last 30 days. View token use</span>{" "}
+      <Icon name="ArrowUpRight" className="inline size-3" aria-hidden />
+    </button>
   );
 }
 
