@@ -9,7 +9,8 @@ import { sameAddress, type createConverter } from "./convert";
 import type { Overview, PageTool, ToolDetail } from "./contract";
 import { APPROVED_ONLY, DIRECTORY } from "./directory";
 import { isFromUser } from "./from-user";
-import { isMarked, isOwnLookup, reasonToAsk, type Tool } from "./gate";
+import { isOwnLookup, reasonToAsk, type Tool } from "./gate";
+import { canBeFree, isInside, isWrapper, ruleOf, rulesInside } from "./inside";
 import { firstSentence, messageOf, tokens } from "./text";
 
 /** Good commands that apps ship themselves. Agents use these directly, so they skip CLI Manager and its card. */
@@ -26,6 +27,14 @@ const READY_COMMANDS = [
   { command: "aws", name: "AWS" },
 ];
 const GUIDE = fileURLToPath(new URL("../skills/cli-manager/SKILL.md", import.meta.url));
+
+const INSIDE = "An action that runs inside one of this app's tools.";
+const describeWrapper = (tool: Tool, app: App) =>
+  ruleOf(tool, app) === "inside"
+    ? "This runs other actions. Lookups run freely, and anything else asks you."
+    : canBeFree(tool)
+      ? "This runs other actions. Switch it on to let lookups run freely. Anything else still asks you."
+      : "This can run any action, so it always asks you.";
 
 /** What the CLI Manager page shows, and the changes the user makes there. */
 export function servePage(
@@ -51,9 +60,9 @@ export function servePage(
 ) {
   const { apps, approvals, converter, savedTools } = options;
 
-  /** Never for a built-in app: somebody went through its tools by hand, and left out the ones that cost something. */
+  /** Leaves out what the user set to ask. Never for a built-in app: somebody went through its tools by hand, and left out the ones that cost something. */
   const lookupsToAllow = (app: App) =>
-    app.builtIn ? [] : (savedTools(app) ?? []).filter((tool) => isOwnLookup(tool) && !app.lookups.has(tool.name));
+    app.builtIn ? [] : (savedTools(app) ?? []).filter((tool) => !app.lookups.has(tool.name) && !app.asks.has(tool.name) && (isWrapper(tool) ? canBeFree(tool) : isOwnLookup(tool)));
 
   async function overview(): Promise<Overview> {
     const { mcp, alsoInMcp, canRead, has } = await converter.connections();
@@ -68,19 +77,23 @@ export function servePage(
       knowsAddress: options.knowsAddress(),
       apps: known.map((app) => {
         const tools = savedTools(app);
+        const count = (rule: string) => tools?.filter((tool) => ruleOf(tool, app) === rule).length ?? 0;
+        const toAllow = lookupsToAllow(app);
+        const insideToAllow = toAllow.filter(isWrapper).length;
         return {
           id: app.id,
           name: app.name,
           url: app.url,
           host: new URL(app.url).host,
-          tools: tools && { total: tools.length, free: tools.filter((tool) => !reasonToAsk(tool, app.lookups)).length },
+          tools: tools && { total: tools.length, free: count("free"), inside: count("inside") },
           loadTokens: tools && tokens(JSON.stringify(tools.map(({ hints: _hints, ...tool }) => tool))),
           problem: options.problemWith(app),
           login: app.through ? ("bb" as const) : app.key ? ("key" as const) : ("own" as const),
           savedKey: app.key?.saved ?? null,
           needsKey: options.needsKey(app),
           example: options.exampleFor(app),
-          lookupsToAllow: lookupsToAllow(app).length,
+          lookupsToAllow: toAllow.length - insideToAllow,
+          insideToAllow,
           builtIn: app.builtIn,
           alsoInMcp: alsoInMcp.has(app.id),
           signInUrl: options.signInUrl({ app: app.id }),
@@ -109,20 +122,32 @@ export function servePage(
 
   function tools(id: string): PageTool[] {
     const app = apps.get(id);
-    return (savedTools(app) ?? [])
-      .map((tool): PageTool => ({
+    const own = savedTools(app) ?? [];
+    const inside = apps.ruleNames(id).filter((name) => isInside(own, name));
+    return [
+      ...own.map((tool): PageTool => ({
         name: tool.name,
         summary: firstSentence(tool.description),
-        rule: isMarked(tool) ? "locked" : app.lookups.has(tool.name) ? "free" : "asks",
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+        rule: canBeFree(tool) ? ruleOf(tool, app) : "locked",
+        runsOthers: isWrapper(tool),
+      })),
+      ...inside.map((name): PageTool => ({ name, summary: INSIDE, rule: app.lookups.has(name) ? "free" : "asks", runsOthers: false })),
+    ].sort((a, b) => a.name.localeCompare(b.name));
   }
 
   function tool(id: string, name: string): ToolDetail {
     const app = apps.get(id);
-    const found = savedTools(app)?.find((entry) => entry.name === name);
+    const own = savedTools(app) ?? [];
+    const found = own.find((entry) => entry.name === name);
+    if (!found && isInside(own, name) && apps.ruleNames(id).includes(name))
+      return {
+        description: INSIDE,
+        reason: app.lookups.has(name) ? null : "You chose to be asked about this one",
+        input: "The app describes it when an agent looks it up.",
+        command: `bb cli-manager show ${app.id} ${name}`,
+      };
     if (!found) throw new PluginCliError(`${app.name} has no tool named "${name}".`);
-    const reason = reasonToAsk(found, app.lookups);
+    const reason = isWrapper(found) ? describeWrapper(found, app) : reasonToAsk(found, app.lookups);
     return {
       description: found.description,
       reason,
@@ -156,10 +181,12 @@ export function servePage(
     if (change.do === "allow-lookups") apps.setRules(app.id, lookupsToAllow(app).map(({ name }) => name), true);
     if (change.do === "refresh") await options.refreshTools(app).catch(() => {}); // the page shows what went wrong
     if (change.do === "rule") {
-      const found = savedTools(app)?.find((entry) => entry.name === change.tool);
-      if (!found) throw new Error(`${app.name} has no tool named "${change.tool}".`);
-      if (change.free && isMarked(found)) throw new Error(`${app.name} marks this as changing something, so it always asks.`);
-      apps.setRules(app.id, [found.name], change.free);
+      const own = savedTools(app) ?? [];
+      const found = own.find((entry) => entry.name === change.tool);
+      const isInner = isInside(own, change.tool) && apps.ruleNames(app.id).includes(change.tool);
+      if (!found && !isInner) throw new Error(`${app.name} has no tool named "${change.tool}".`);
+      if (change.free && found && !canBeFree(found)) throw new Error("This can change something, so it always asks.");
+      apps.setRules(app.id, [change.tool], change.free, change.free ? [] : rulesInside(own, change.tool, apps.ruleNames(app.id)));
     }
     return null;
   }

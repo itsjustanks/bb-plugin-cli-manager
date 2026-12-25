@@ -13,6 +13,8 @@ export interface AppAddress {
   through?: { connection: string; slug: string; before: Before };
   /** Set on an app that uses a key instead of a sign-in. */
   key?: AppKey;
+  /** When it was added, which tells it from an earlier app with the same name and address. */
+  since?: number;
 }
 
 /** An app that ships with the plugin, with the lookups somebody has reviewed. */
@@ -25,8 +27,10 @@ export interface BuiltInApp extends AppAddress {
 
 export interface App extends BuiltInApp {
   builtIn: boolean;
-  /** Tools that may run without asking. Every other tool asks. */
+  /** Tools that may run without asking, or actions inside one. Everything else asks. */
   lookups: ReadonlySet<string>;
+  /** What the user set to ask, which no rule can free. */
+  asks: ReadonlySet<string>;
 }
 
 interface Saved {
@@ -52,11 +56,15 @@ export function createAppStore(directory: string, builtIn: BuiltInApp[]) {
     const known = [...builtIn, ...added.map((app) => ({ ...app, lookups: new Set<string>() }))];
     return known.map((app) => {
       const lookups = new Set(app.lookups);
+      const asks = new Set<string>();
       for (const [tool, isFree] of Object.entries(rules[app.id] ?? {})) {
         if (isFree) lookups.add(tool);
-        else lookups.delete(tool);
+        else {
+          lookups.delete(tool);
+          asks.add(tool);
+        }
       }
-      return { ...app, lookups, builtIn: builtIn.some(({ id }) => id === app.id) };
+      return { ...app, lookups, asks, builtIn: builtIn.some(({ id }) => id === app.id) };
     });
   }
 
@@ -98,7 +106,7 @@ export function createAppStore(directory: string, builtIn: BuiltInApp[]) {
     },
     add(app: AppAddress): void {
       const saved = read();
-      writePrivate(file, { ...saved, added: [...saved.added, app] });
+      writePrivate(file, { ...saved, added: [...saved.added, { ...app, since: Date.now() }] });
     },
     setKey(id: string, key: AppKey): void {
       const saved = read();
@@ -133,10 +141,14 @@ export function createAppStore(directory: string, builtIn: BuiltInApp[]) {
       const off = Object.fromEntries(Object.entries(saved.off).map(([id, threads]) => [id, threads.filter((thread) => thread !== threadId)]));
       writePrivate(file, { ...saved, off });
     },
-    setRules(id: string, tools: string[], isFree: boolean): void {
+    /** Every name the user has a rule for. */
+    ruleNames: (id: string): string[] => Object.keys(read().rules[id] ?? {}),
+    /** `ended` are rules that these replace, such as the ones for actions inside a tool that asks again. */
+    setRules(id: string, tools: string[], isFree: boolean, ended: string[] = []): void {
       const saved = read();
-      const changes = Object.fromEntries(tools.map((tool) => [tool, isFree]));
-      writePrivate(file, { ...saved, rules: { ...saved.rules, [id]: { ...saved.rules[id], ...changes } } });
+      const kept = Object.entries(saved.rules[id] ?? {}).filter(([tool, wasFree]) => !(wasFree && ended.includes(tool)));
+      const changes = tools.map((tool) => [tool, isFree] as const);
+      writePrivate(file, { ...saved, rules: { ...saved.rules, [id]: Object.fromEntries([...kept, ...changes]) } });
     },
   };
 }

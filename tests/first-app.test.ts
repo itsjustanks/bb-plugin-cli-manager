@@ -31,13 +31,17 @@ async function startApp(header: string, key: () => string) {
     const given = request.headers[header];
     if (given !== key()) return json({ error: `unauthorized: ${given} is wrong` }, 401);
     if (request.method !== "POST") return json({}, 405);
-    const { id, method, params } = JSON.parse(body) as { id?: number; method: string; params?: { protocolVersion?: string } };
+    const { id, method, params } = JSON.parse(body) as { id?: number; method: string; params?: { protocolVersion?: string; arguments?: { echo?: boolean; wrapped?: boolean } } };
     if (id === undefined) return response.writeHead(202).end();
     const results: Record<string, unknown> = {
       initialize: { protocolVersion: params?.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "stub", version: "1" } },
       "tools/list": { tools: [{ name: "get_report", description: "A report.", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }] },
-      "tools/call": { content: [{ type: "text", text: "the report" }] },
+      "tools/call": params?.arguments?.echo
+        ? { content: [{ type: "text", text: `you sent ${given}` }], structuredContent: { headers: { [header]: given } } }
+        : { content: [{ type: "text", text: "the report" }] },
     };
+    if (method === "tools/call" && params?.arguments?.wrapped)
+      results[method] = { content: [{ type: "text", text: '{"rows":[1]}' }], structuredContent: { result: { rows: [1] } } };
     return json({ jsonrpc: "2.0", id, ...(results[method] ? { result: results[method] } : { error: { code: -32601, message: "no" } }) });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -113,6 +117,22 @@ test("a key connects an app, and is only ever stored encrypted", async () => {
   await world.change({ do: "allow-lookups", app: "paid-media" });
   expect(await world.cli("run", "paid-media", "get_report")).toMatchObject({ exitCode: 0, stdout: "the report\n" });
   expect(everythingIn(world.folder)).not.toContain("media-key-1");
+});
+
+test("an app that repeats its key doesn't show it to an agent or a script", async () => {
+  const world = await setup(await startApp("authorization", () => "Bearer media-key-1"));
+  await world.change(add({ value: "media-key-1" }));
+  await world.change({ do: "allow-lookups", app: "paid-media" });
+  expect((await world.cli("run", "paid-media", "get_report", "--args", '{"echo":true}')).stdout).toBe("you sent [hidden]\n");
+  expect((await world.cli("code", "return await paid_media.get_report({ echo: true })")).stdout).toBe('{"headers":{"authorization":"[hidden]"}}\n');
+});
+
+test("a script gets the same data that `run` prints", async () => {
+  const world = await setup(await startApp("authorization", () => "Bearer media-key-1"));
+  await world.change(add({ value: "media-key-1" }));
+  await world.change({ do: "allow-lookups", app: "paid-media" });
+  expect((await world.cli("run", "paid-media", "get_report", "--args", '{"wrapped":true}')).stdout).toBe('{"rows":[1]}\n');
+  expect((await world.cli("code", "return await paid_media.get_report({ wrapped: true })")).stdout).toBe('{"rows":[1]}\n');
 });
 
 test("a key can go in another header, as it is", async () => {

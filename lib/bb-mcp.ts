@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { messageOf, tokens } from "./text";
+import { messageOf, parse, tokens } from "./text";
 
 export const PLUGIN = "bb--mcp-gateway";
 /** The worker finds BB's pass in this variable, so it is never written to disk. */
@@ -185,12 +185,4 @@ export function isOnSomewhere(connection: Connection, projects: Array<{ id: stri
   if (connection.homeProjectId) return inProject(connection.homeProjectId);
   if (projects.length === 0) return connection.enabled;
   return projects.some(({ id }) => inProject(id));
-}
-
-function parse(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
 }

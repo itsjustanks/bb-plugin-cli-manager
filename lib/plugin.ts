@@ -8,20 +8,25 @@ import { askBbForPass, createBbMcp, type AskForPass } from "./bb-mcp";
 import { createApprovals, report, type CardText } from "./approvals";
 import type { NewKey } from "./change";
 import { createChatHealth } from "./chat-health";
+import { createCode, MAX_INPUT, reportScript } from "./code";
+import { nameInScript } from "./box";
 import { ConnectionError, connectTo, type CallOutcome, type ServerDefinition } from "./connection";
 import { rpcContract, type ChatHealth } from "./contract";
 import { createConverter, sameAddress } from "./convert";
 import { APPROVED_ONLY, DIRECTORY } from "./directory";
 import { createEnvCatalog } from "./env-catalog";
 import { readJson, writePrivate } from "./files";
-import { inputProblem, isMarked, reasonToAsk, search, type Tool } from "./gate";
+import { inputProblem, reasonToAsk, search, type Tool } from "./gate";
+import { canBeFree, createJudge, isWrapper, ruleOf, rulesInside, type Decision } from "./inside";
 import { servePage } from "./page";
 import { PAGE_PATH, serveSignIn, signInLink } from "./sign-in";
-import { clip, firstSentence, messageOf } from "./text";
+import { signature } from "./signature";
+import { clip, firstSentence, messageOf, plainName } from "./text";
 
-const DAY = 24 * 60 * 60_000;
+const HOUR = 60 * 60_000;
+const DAY = 24 * HOUR;
 const CALL_TIMEOUT = 5 * 60_000;
-const MAX_INPUT = 40_000;
+const MAX_SCRIPT = 60_000;
 const MANAGER = "CLI Manager";
 
 export function createPlugin(
@@ -76,6 +81,7 @@ export function createPlugin(
     const mcp = createBbMcp(bb, { askForPass: forTests.askForPass ?? askBbForPass, onChange: showChanges, signal });
     const converter = createConverter({ mcp, apps, refreshTools: (app) => refreshTools(app) });
     const health = createChatHealth(bb, showChanges);
+    const judge = createJudge();
     const approvals = createApprovals(bb, { directory: join(directory, "requests"), signal, tell, onChange: () => showChanges() });
     const keys = createKeyStore(apps.folder, vaultPassword);
     const envCatalog = createEnvCatalog(bb);
@@ -108,7 +114,7 @@ export function createPlugin(
       const value = "saved" in given ? await envCatalog.read(given.saved) : given.value.trim();
       const problem = keyProblem(value, key.header);
       if (problem) throw new Error(problem);
-      const app: App = { ...address, key, builtIn: false, lookups: new Set() };
+      const app: App = { ...address, key, builtIn: false, lookups: new Set(), asks: new Set() };
       const isNew = !apps.list().some(({ id }) => id === app.id);
       const home = join(apps.folder(app.id), "key-check");
       try {
@@ -208,7 +214,7 @@ export function createPlugin(
       const ready = apps.list().filter((app) => apps.isOn(app.id, threadId) && savedTools(app));
       if (ready.length === 0) return null;
       const names = ready.map(({ id, name }) => (name.toLowerCase() === id ? id : `${name} (${id})`)).join(", ");
-      return `Apps in CLI Manager: ${names}. They are not among your MCP tools. Find their tools with \`bb cli-manager find <words>\`; the cli-manager skill has the rest.`;
+      return `Apps in CLI Manager: ${names}. They are not among your MCP tools. Find their tools with \`bb cli-manager find <words>\`, then do the job in one script with \`bb cli-manager code '<javascript>'\`. The cli-manager skill has the rest.`;
     });
 
     /** The app, unless the user switched it off in the thread that asks. */
@@ -224,6 +230,7 @@ export function createPlugin(
     const savedTools = (app: App) => readJson<{ fetchedAt: number; tools: Tool[] }>(listFile(app));
     const saveTools = (app: App, tools: Tool[]): Tool[] => {
       writePrivate(listFile(app), { fetchedAt: Date.now(), tools });
+      judge.forget(app.id); // a new sign-in or key may mean other actions
       problems.delete(app.id);
       keyNeeded.delete(app.id);
       if (app.builtIn) apps.markUsed(app.id);
@@ -237,7 +244,7 @@ export function createPlugin(
       const entry = DIRECTORY.find((app) => app.id === id);
       if (!entry) return undefined;
       const existing = apps.list().find((app) => !app.through && sameAddress(app.url, entry.url));
-      return existing ?? { ...converter.addressFor(entry.name, entry.url, entry.id), builtIn: false, lookups: new Set() };
+      return existing ?? { ...converter.addressFor(entry.name, entry.url, entry.id), builtIn: false, lookups: new Set(), asks: new Set() };
     }
     serveSignIn(bb, {
       signal,
@@ -292,6 +299,76 @@ export function createPlugin(
         }),
       );
 
+    /** Up to `limit` tools that match, in the apps this thread may use. */
+    async function lookFor(words: string[], app: string | undefined, threadId: string | undefined, limit: number) {
+      const chosen = app ? [usable(app, threadId)] : apps.list().filter(({ id }) => apps.isOn(id, threadId));
+      const checked = await onEach(chosen, toolsOf);
+      const entries = checked.flatMap(({ app, result = [] }) => result.map((tool) => ({ app, tool, appName: `${app.id} ${app.name}` })));
+      const { matches, total } = search(entries, words, limit);
+      return { matches, total, missed: checked.flatMap(({ app, error }) => (error ? [`Not searched: ${app.name}. ${error}`] : [])) };
+    }
+
+    /**
+     * Why an approved call must not be sent any more, or null. A card can stay open
+     * for a day, and by then the app may be gone or the tool may do something else.
+     * What an app says about its tools counts for an hour.
+     */
+    async function changedSince(app: App, tool: Tool, args: Record<string, unknown>, shown: Pick<Decision, "basis">): Promise<string | null> {
+      const now = apps.list().find(({ id }) => id === app.id);
+      if (!now || now.url !== app.url || now.since !== app.since) return `${app.name} was disconnected or changed while the card was open.`;
+      try {
+        const saved = savedTools(app);
+        const tools = saved && Date.now() - saved.fetchedAt < HOUR ? saved.tools : await refreshTools(app);
+        const latest = tools.find(({ name }) => name === tool.name);
+        const again = latest && (await judge.decide(app, latest, args, (name, input) => connect(app).call(name, input, CALL_TIMEOUT)));
+        return again?.basis === shown.basis ? null : `${app.name} changed what this does while the card was open. Ask again, so the user sees what it does now.`;
+      } catch (error) {
+        return `${app.name} couldn't be checked before sending. ${messageOf(error)}`;
+      }
+    }
+    /** A tool, or an action inside one, by the name `allow` and `show` take, and when it asks. */
+    async function findAny(app: App, name: string): Promise<{ tool: Tool; rule: string }> {
+      const tools = await toolsOf(app).catch(fail);
+      const isOwn = tools.some((tool) => tool.name === name);
+      const inside = isOwn ? null : await judge.find(app, tools, name, (tool, args) => connect(app).call(tool, args, CALL_TIMEOUT));
+      const tool = inside?.tool ?? (await findTool(app, name));
+      const reason = inside ? inside.reason : reasonToAsk(tool, app.lookups);
+      if (!inside && isWrapper(tool))
+        return {
+          tool,
+          rule:
+            ruleOf(tool, app) === "inside"
+              ? "Goes by the action inside. Lookups run freely, and anything else asks the user first"
+              : canBeFree(tool)
+                ? "Asks the user first. Once they allow it, the lookups inside it run freely and anything else still asks"
+                : "Asks the user first. They can allow one action inside it at a time",
+        };
+      return { tool, rule: reason ? `Asks the user first: ${reason}` : "Runs freely" };
+    }
+
+    const code = createCode({
+      directory: join(directory, "scripts"),
+      signal,
+      approvals,
+      apps: (threadId) => apps.list().filter((app) => apps.isOn(app.id, threadId)),
+      usable,
+      findTool,
+      decide: judge.decide,
+      changedSince,
+      find: async (words, app, threadId) =>
+        (await lookFor([words], app, threadId, 25)).matches.map(({ app, tool }) => ({
+          app: app.id,
+          tool: tool.name,
+          call: signature(nameInScript(app.id), tool),
+          runsFreely: { free: true, inside: "only the lookups inside it", asks: false }[ruleOf(tool, app)],
+          about: summaryOf(tool),
+        })),
+      session: (app, stopped) => connect(app).session(stopped),
+      needsUser,
+      targetOf,
+      tell,
+    });
+
     // ---- changes to the manager itself: the user decides these too ---------
 
     async function askAboutManager(
@@ -330,16 +407,17 @@ export function createPlugin(
     bb.cli.register(
       defineCli({
         name: "cli-manager",
-        summary: "One command for your connected apps. Reviewed lookups run freely; anything else asks the user first.",
+        summary: "Use your connected apps from one short script. Reviewed lookups run freely; anything else asks the user first.",
         commands: {
           list: cliCommand({
             summary: "List the connected apps, whether each is signed in, and what is waiting for the user",
             async run(_input, ctx) {
               const checked = await onEach(apps.list(), (app) => refreshTools(usable(app.id, ctx.threadId)));
               const lines = checked.map(({ app, result, error }) => {
-                const free = result?.filter((tool) => !reasonToAsk(tool, app.lookups)).length ?? 0;
+                const count = (rule: string) => result?.filter((tool) => ruleOf(tool, app) === rule).length ?? 0;
+                const inside = count("inside");
                 const state = result
-                  ? `Connected. ${result.length} tools: ${free} run freely, ${result.length - free} ask the user first.`
+                  ? `Connected. ${result.length} tools: ${count("free")} run freely, ${inside > 0 ? `${inside} go by the action inside, ` : ""}${count("asks")} ask the user first.`
                   : error;
                 return `${app.id}  ${app.name}  ${new URL(app.url).host}\n  ${state}`;
               });
@@ -352,17 +430,15 @@ export function createPlugin(
             positionals: [{ name: "words", description: "Words to look for", required: true, variadic: true }],
             options: { app: { type: "string", description: "Only look in this app" } },
             async run({ positionals, options }, ctx) {
-              const chosen = options.app ? [usable(options.app, ctx.threadId)] : apps.list().filter((app) => apps.isOn(app.id, ctx.threadId));
-              const checked = await onEach(chosen, toolsOf);
-              const entries = checked.flatMap(({ app, result = [] }) => result.map((tool) => ({ app, tool, appName: `${app.id} ${app.name}` })));
-              const { matches, total } = search(entries, positionals.words, 15);
-              const lines = matches.map(
-                ({ app, tool }) =>
-                  `${app.id} ${tool.name}  [${reasonToAsk(tool, app.lookups) ? "asks the user" : "runs freely"}]\n  ${firstSentence(tool.description)}`,
-              );
+              const { matches, total, missed } = await lookFor(positionals.words, options.app, ctx.threadId, 15);
+              const lines = matches.map(({ app, tool }, index) => {
+                // The best few show how a script calls them.
+                const call = index < 5 ? `\n  ${signature(nameInScript(app.id), tool)}` : "";
+                return `${app.id} ${tool.name}  [${RULES[ruleOf(tool, app)]}]${call}\n  ${summaryOf(tool)}`;
+              });
               if (total === 0) lines.push("No tools match. Try fewer or different words.");
               if (total > matches.length) lines.push(`${total - matches.length} more. Add a word to narrow it.`);
-              for (const { app, error } of checked) if (error) lines.push(`Not searched: ${app.name}. ${error}`);
+              lines.push(...missed);
               return out(lines.join("\n"));
             },
           }),
@@ -371,16 +447,30 @@ export function createPlugin(
             positionals: [appName, toolName],
             async run({ positionals }, ctx) {
               const app = usable(positionals.app, ctx.threadId);
-              const tool = await findTool(app, positionals.tool);
-              const reason = reasonToAsk(tool, app.lookups);
+              const { tool, rule } = await findAny(app, positionals.tool);
               return out(
                 [
                   `${app.id} ${tool.name}`,
-                  reason ? `Asks the user first: ${reason}` : "Runs freely",
+                  rule,
                   tool.description,
                   `Input: ${JSON.stringify(tool.inputSchema ?? {}, null, 2)}`,
                 ].join("\n\n"),
               );
+            },
+          }),
+          code: cliCommand({
+            summary: "Run a short JavaScript that uses any of the tools. The way to do anything with more than one call",
+            positionals: [{ name: "script", description: "The script, in one pair of single quotes. It gives back what it returns", required: true }],
+            options: {
+              why: { ...why, description: "One plain sentence for the user: what this does and why. Needed when it uses a tool that asks" },
+              wait: { ...wait, description: "Seconds to wait before returning. The script carries on, and you get a message when it ends" },
+              full,
+            },
+            async run({ positionals, options }, ctx) {
+              const { script } = positionals;
+              if (!script.trim()) throw new PluginCliError("The script is empty.");
+              if (script.length > MAX_SCRIPT) throw new PluginCliError(`That script is longer than ${MAX_SCRIPT} characters. Loop over the data instead of writing it out.`);
+              return await code.runScript(script, ctx, options);
             },
           }),
           run: cliCommand({
@@ -400,36 +490,43 @@ export function createPlugin(
               if (problem) throw new PluginCliError(problem, { hint: `See \`bb cli-manager show ${app.id} ${tool.name}\`.` });
 
               const connection = connect(app);
-              const reason = reasonToAsk(tool, app.lookups);
+              const { reason, action, about, basis } = await judge
+                .decide(app, tool, args, (name, input) => connection.call(name, input, CALL_TIMEOUT, ctx.signal))
+                .catch(fail);
               if (!reason) {
                 const { status, text } = await connection.call(tool.name, args, CALL_TIMEOUT, ctx.signal);
                 return status === "ok" ? out(clip(text, options.full)) : { exitCode: 1, stderr: `${clip(text, options.full)}\n` };
               }
-              const asked = needsUser(ctx.threadId, options.why, tool.name);
+              const asked = needsUser(ctx.threadId, options.why, action);
               if (Buffer.byteLength(JSON.stringify(args)) > MAX_INPUT)
                 throw new PluginCliError("That input is too large to show the user in full, so it can't be approved. Split it up.");
               const entry = approvals.ask(
-                { threadId: asked.threadId, appId: app.id, tool: tool.name, args },
+                { threadId: asked.threadId, appId: app.id, tool: action, args },
                 app.name,
                 {
                   heading: `Run this in ${app.name}?`,
                   reason,
                   why: asked.why,
                   target: targetOf(app),
-                  action: tool.name,
+                  action,
                   input: JSON.stringify(args, null, 2),
-                  description: clip(tool.description, false, 2_000),
+                  description: clip(about, false, 2_000),
                 },
-                () => connection.call(tool.name, args, CALL_TIMEOUT),
+                async () => {
+                  const problem = await changedSince(app, tool, args, { basis });
+                  return problem ? { status: "unsent", text: problem } : await connection.call(tool.name, args, CALL_TIMEOUT);
+                },
               );
               return await approvals.waitFor(entry, options.wait, ctx.signal, options.full);
             },
           }),
           result: cliCommand({
-            summary: "Read the outcome of a request the user was asked about",
-            positionals: [{ name: "id", description: "Request id", required: true }],
+            summary: "Read how a script ended, or the outcome of a request the user was asked about",
+            positionals: [{ name: "id", description: "Script or request id", required: true }],
             options: { full },
             async run({ positionals, options }) {
+              const script = code.read(positionals.id);
+              if (script) return reportScript(script, options.full);
               const request = approvals.read(positionals.id);
               if (!request) throw new PluginCliError(`No request "${positionals.id}".`);
               return report(request, options.full);
@@ -581,8 +678,13 @@ export function createPlugin(
             async run({ positionals, options }, ctx) {
               const app = apps.get(positionals.app);
               const tools: Tool[] = [];
-              for (const name of new Set(positionals.tools)) tools.push(await findTool(app, name));
-              const marked = tools.filter(isMarked).map((tool) => tool.name);
+              for (const name of new Set(positionals.tools)) tools.push((await findAny(app, name)).tool);
+              const named = tools.filter((tool) => isWrapper(tool) && !canBeFree(tool));
+              if (named.length > 0)
+                throw new PluginCliError(`Any action can run inside ${named.map(({ name }) => name).join(", ")}, so it can't be allowed as a whole.`, {
+                  hint: `Allow one action at a time, by the name its card shows, such as ${named[0]!.name}:<action>.`,
+                });
+              const marked = tools.filter((tool) => !canBeFree(tool)).map((tool) => tool.name);
               if (marked.length > 0)
                 throw new PluginCliError(`${app.name} marks these as changing something, so they always ask: ${marked.join(", ")}`);
               const names = tools.map((tool) => tool.name);
@@ -596,7 +698,9 @@ export function createPlugin(
                   reason: "From now on, any agent can run them without your OK",
                   target: targetOf(app),
                   action: "Run without asking",
-                  input: tools.map((tool) => `${tool.name}\n  ${firstSentence(tool.description)}`).join("\n"),
+                  input: tools
+                    .map((tool) => `${plainName(tool.name)}\n  ${isWrapper(tool) ? "Only the lookups inside it. Anything else it runs still asks you." : firstSentence(tool.description)}`)
+                    .join("\n"),
                   description: "Only agree to tools that look things up. You can undo it later.",
                 },
                 () => {
@@ -611,7 +715,10 @@ export function createPlugin(
             positionals: [appName, toolNames],
             async run({ positionals }) {
               const app = apps.get(positionals.app);
-              apps.setRules(app.id, positionals.tools, false);
+              const known = savedTools(app)?.tools ?? [];
+              const ended = positionals.tools.flatMap((name) => rulesInside(known, name, apps.ruleNames(app.id)));
+              apps.setRules(app.id, positionals.tools, false, ended);
+              showChanges();
               return out(`These now ask the user first in ${app.name}: ${positionals.tools.join(", ")}`);
             },
           }),
@@ -641,6 +748,15 @@ export function createPlugin(
     );
   };
 }
+
+/** The first sentence that says something: some tools open with just "Read-only." */
+function summaryOf({ description }: Tool): string {
+  const first = firstSentence(description);
+  const rest = description.replace(/\s+/g, " ").slice(first.length).trim();
+  return first.length < 20 && rest ? `${first} ${firstSentence(rest)}` : first;
+}
+
+const RULES = { free: "runs freely", inside: "lookups inside run freely", asks: "asks the user" };
 
 const out = (text: string) => ({ exitCode: 0, stdout: `${text}\n` });
 

@@ -45,6 +45,16 @@ test("a refused code is explained and submits nothing", async () => {
   slot.lifecycle.unmount();
 });
 
+test("a lost reply after approving doesn't claim that nothing ran", async () => {
+  const { slot, submit } = await show({ status: 200, body: { code: "secret" } });
+  submit.mockRejectedValueOnce(new Error("Connection lost."));
+  fireEvent.click(slot.getByRole("button", { name: "Approve once" }));
+  const said = (await slot.findByRole("alert")).textContent;
+  expect(said).toContain("it may have run. Check request abcd1234");
+  expect(said).not.toContain("Nothing was run");
+  slot.lifecycle.unmount();
+});
+
 test("Don't run cancels without asking for a code", async () => {
   const { slot, cancel, fetched } = await show({ status: 200, body: {} });
   fireEvent.click(slot.getByRole("button", { name: "Don't run" }));

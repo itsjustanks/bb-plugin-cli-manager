@@ -40,6 +40,8 @@ export interface Call {
   appId: string;
   tool: string;
   args: Record<string, unknown>;
+  /** The script that asks. Its cards are its own, never shared. */
+  script?: string;
 }
 
 export interface ApprovalRequest extends Call {
@@ -178,6 +180,14 @@ export function createApprovals(
     return entry;
   }
 
+  /** For a script, which waits as long as it takes and tells the thread itself. */
+  async function askForScript(call: Call & { script: string }, appName: string, card: CardText, execute: () => Promise<CallOutcome>) {
+    const entry = ask(call, appName, card, execute);
+    entry.waiting += 1;
+    await entry.settled;
+    return entry;
+  }
+
   /** Waits a while for the answer. The card stays open if this gives up first. */
   async function waitFor(entry: OpenRequest, seconds: number, stopped: AbortSignal | undefined, full: boolean) {
     entry.waiting += 1;
@@ -214,7 +224,7 @@ export function createApprovals(
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, limit);
 
-  return { ask, waitFor, read, recent, openRequests: () => [...open.values()].map(({ request }) => request) };
+  return { ask, askForScript, waitFor, read, recent, openRequests: () => [...open.values()].map(({ request }) => request) };
 }
 
 /** A request's outcome, as the command prints it. */

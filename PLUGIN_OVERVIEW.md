@@ -1,13 +1,17 @@
 Apps share their tools with agents through MCP. One app can have hundreds, and a
 chat may load them all before it starts. CLI Manager turns your apps into one
-command, so agents look up only the tool they need.
+command. An agent looks up only the tools it needs, then does the job in one short
+script, and only the result goes into the chat.
 
 ## What you get
 
 - **Connect by name.** Pick Notion, Linear, Stripe or another well-known app,
   sign in on its own page, and it is ready. You never type a command: agents do.
-- **One command.** With `bb cli-manager`, agents find, read about and run the
-  tools in every app you connect.
+- **One script, not fifty calls.** Agents write a few lines of code that use the
+  tools in every app you connect. It runs in a sealed box with no files, internet
+  or keys.
+- **One card for a batch.** If a script wants to pause 20 campaigns, you see one
+  card that lists all 20, not 20 cards.
 - **A page in the sidebar.** See your apps, how much chat space the command
   saves, every tool, and what agents have asked you to approve.
 - **MCP to command in one click.** The page measures BB’s MCP connections and says
@@ -18,6 +22,9 @@ command, so agents look up only the tool they need.
 - **You decide what runs.** Reviewed lookups run at once. Anything else shows you
   a card first, and runs only if you press **Approve once**. In a new app, every
   tool asks until you say it can run freely.
+- **It looks inside Composio and Zapier.** These run hundreds of apps through a few
+  tools. CLI Manager reads the action in each call, so reading your email can run at
+  once while sending one still asks.
 - **A switch in each chat.** Turn an app off for one chat, beside BB’s own
   connections.
 

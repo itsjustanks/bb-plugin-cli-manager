@@ -41,13 +41,17 @@ export function McpSettings() {
 
 export function Lookups({ app }: { app: PageApp }) {
   const change = useChange();
-  if (!app.lookupsToAllow) return null;
+  const { lookupsToAllow: tools, insideToAllow: inside } = app;
+  if (tools + inside === 0) return null;
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/60 px-3 py-2 text-xs">
         <p className="min-w-0 flex-auto basis-52">
-          {app.name} says {numberOf(app.lookupsToAllow, "tool")} {app.lookupsToAllow === 1 ? "only looks" : "only look"}{" "}
-          things up. Let {app.lookupsToAllow === 1 ? "it" : "them"} run without asking in every chat?
+          {tools > 0 && `${app.name} says ${numberOf(tools, "tool")} only ${tools === 1 ? "looks" : "look"} things up. `}
+          {inside > 0 && `${numberOf(inside, tools > 0 ? "other tool" : "tool")} ${inside === 1 ? "runs" : "run"} both lookups and changes. `}
+          {inside > 0
+            ? "Let the lookups run without asking in every chat? Anything that sends, changes or spends still asks you."
+            : `Let ${tools === 1 ? "it" : "them"} run without asking in every chat?`}
         </p>
         <Button
           size="sm"
@@ -56,7 +60,7 @@ export function Lookups({ app }: { app: PageApp }) {
           disabled={change.busy}
           onClick={() => void change.run({ do: "allow-lookups", app: app.id })}
         >
-          {change.busy ? "Allowing…" : `Allow ${numberOf(app.lookupsToAllow, "lookup")}`}
+          {change.busy ? "Allowing…" : inside > 0 ? "Allow lookups" : `Allow ${numberOf(tools, "lookup")}`}
         </Button>
       </div>
       {change.error}
@@ -194,6 +198,7 @@ export function AppRow({
               {numberOf(tools.total, "tool")}{" "}
               <span className="text-muted-foreground">
                 · {fmt(tools.free)} {tools.free === 1 ? "runs" : "run"} freely
+                {tools.inside > 0 && `, ${fmt(tools.inside)} for lookups only`}
               </span>
             </p>
           ) : (

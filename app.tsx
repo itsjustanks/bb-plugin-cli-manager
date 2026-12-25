@@ -27,15 +27,23 @@ function ApprovalCard({ interaction, submit, cancel }: PluginPendingInteractionP
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function answer(send: () => Promise<unknown>) {
+  async function answer(send: () => Promise<unknown>, problem: string) {
     setBusy(true);
     setError(null);
     try {
       await send();
+      return true;
     } catch (cause) {
-      setError(`Nothing was run. ${cause instanceof Error ? cause.message : String(cause)}`);
+      setError(`${problem} ${cause instanceof Error ? cause.message : String(cause)}`);
       setBusy(false);
+      return false;
     }
+  }
+  async function approve() {
+    let code = "";
+    if (!(await answer(async () => (code = await approvalCode(requestId)), "Nothing was run."))) return;
+    // Once the answer is on its way, a lost reply doesn't mean it didn't arrive.
+    await answer(async () => submit({ decision: "approve", code }), `BB didn't confirm your answer, so it may have run. Check request ${requestId} on the CLI Manager page.`);
   }
 
   return (
@@ -76,11 +84,11 @@ function ApprovalCard({ interaction, submit, cancel }: PluginPendingInteractionP
         <Button
           size="sm"
           disabled={busy}
-          onClick={() => void answer(async () => submit({ decision: "approve", code: await approvalCode(requestId) }))}
+          onClick={() => void approve()}
         >
           Approve once
         </Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => void answer(async () => cancel())}>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void answer(async () => cancel(), "BB didn't get your answer.")}>
           Don't run
         </Button>
       </div>

@@ -5,16 +5,17 @@
 // so an approved call could turn into a different one. `callTool` sends the
 // exact name, once.
 //
-// Reads one JSON job on stdin. Writes JSON lines on stdout.
+// Reads one JSON job on stdin, and a line for each call after a `session` job.
+// Writes JSON lines on stdout.
+import { createInterface } from "node:readline";
 import { createRuntime } from "mcporter";
 
 const SERVER = "app"; // the only server in this app's config
 const emit = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 console.log = console.info = console.debug = console.error; // keep stdout for JSON
 
-let input = "";
-for await (const chunk of process.stdin) input += chunk;
-const job = JSON.parse(input);
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const job = JSON.parse((await lines.next()).value);
 
 const quiet = { debug() {}, info() {}, warn: console.error, error: (message) => console.error(message) };
 const runtime = await createRuntime({ configPath: job.configPath, logger: quiet, oauthTimeoutMs: job.timeoutMs });
@@ -44,6 +45,23 @@ const jobs = {
     emit({ sent: true }); // from here on, a failure no longer means nothing happened
     const options = { args: job.args, timeoutMs: job.timeoutMs, disableOAuth: true };
     return { result: await runtime.callTool(SERVER, job.tool, options) };
+  },
+  // One connection for a whole script: many calls, several at a time.
+  session: async () => {
+    await runtime.connect(SERVER, { disableOAuth: true });
+    emit({ ready: true });
+    const call = async ({ id, tool, args, timeoutMs }) => {
+      emit({ id, sent: true });
+      try {
+        emit({ id, result: await runtime.callTool(SERVER, tool, { args, timeoutMs, disableOAuth: true }) });
+      } catch (error) {
+        emit({ id, error: error instanceof Error ? error.message : String(error) });
+      }
+    };
+    const running = [];
+    for await (const line of { [Symbol.asyncIterator]: () => lines }) running.push(call(JSON.parse(line)));
+    await Promise.all(running);
+    return {};
   },
   auth: async () => {
     await runtime.listTools(SERVER, {

@@ -50,7 +50,7 @@ function ToolRow({ app, tool, lockId }: { app: PageApp; tool: PageTool; lockId: 
   const change = useChange();
   const [open, setOpen] = useState(false);
   const detailId = useId();
-  const free = tool.rule === "free";
+  const free = tool.rule === "free" || tool.rule === "inside";
   const locked = tool.rule === "locked";
   return (
     <li className="space-y-1 px-3 py-3 hover:bg-muted/30 @min-[32rem]:px-4">
@@ -85,12 +85,12 @@ function ToolRow({ app, tool, lockId }: { app: PageApp; tool: PageTool; lockId: 
             </>
           ) : (
             <label className="flex min-h-7 cursor-pointer items-center gap-2">
-              {free ? "Runs freely" : "Asks you"}
+              {tool.rule === "inside" ? "Lookups run freely" : free ? "Runs freely" : "Asks you"}
               <Switch
                 size="default"
                 checked={free}
                 disabled={change.busy}
-                aria-label={`Let ${tool.name} run freely`}
+                aria-label={`Let ${tool.runsOthers ? `lookups inside ${tool.name}` : tool.name} run freely`}
                 onCheckedChange={(checked) => void change.run({ do: "rule", app: app.id, tool: tool.name, free: checked })}
               />
             </label>
@@ -115,12 +115,12 @@ function ToolList({ app, tools }: { app: PageApp; tools: PageTool[] }) {
   const [page, setPage] = useState(0);
   const words = search.trim().toLowerCase().split(/\s+/);
   const matches = tools.filter((tool) => {
-    if (filter === "Runs freely" && tool.rule !== "free") return false;
-    if (filter === "Asks you" && tool.rule === "free") return false;
+    const free = tool.rule === "free" || tool.rule === "inside";
+    if (filter !== "All" && free !== (filter === "Runs freely")) return false;
     const text = `${tool.name} ${tool.summary}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
-  const free = tools.filter((t) => t.rule === "free").length;
+  const free = tools.filter((t) => t.rule === "free" || t.rule === "inside").length;
   const counts = { All: tools.length, "Runs freely": free, "Asks you": tools.length - free };
   const count = matches.length;
   const lastPage = Math.max(0, Math.ceil(count / pageSize) - 1);
@@ -212,7 +212,7 @@ function ToolList({ app, tools }: { app: PageApp; tools: PageTool[] }) {
       {visible.some((tool) => tool.rule === "locked") && (
         <p id={lockId} className="flex items-start gap-2 pb-1 text-xs text-muted-foreground">
           <Icon name="Lock" className="size-3.5 shrink-0" aria-hidden />
-          {app.name} marks locked tools as changing something, so they always ask.
+          Locked tools can change something, so they always ask.
         </p>
       )}
       {count ? (

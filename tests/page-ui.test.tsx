@@ -20,7 +20,8 @@ const atlas: PageApp = {
   needsKey: false,
   example: null,
   lookupsToAllow: 0,
-  tools: { total: 785, free: 300 },
+  insideToAllow: 0,
+  tools: { total: 785, free: 300, inside: 0 },
   loadTokens: 58000,
 };
 const listed = { ...atlas, about: "Search rankings", inBb: false };
@@ -44,7 +45,7 @@ const request: PastRequest = {
   state: "waiting",
   createdAt: 1700000000000,
 };
-const tool: PageTool = { name: "get_reports", rule: "free", summary: "List campaign reports" };
+const tool: PageTool = { name: "get_reports", rule: "free", summary: "List campaign reports", runsOthers: false };
 const detail = {
   description: "The full description",
   reason: null,
@@ -315,7 +316,7 @@ test("the badge shows how many requests wait, and history links to their chats",
 test("a locked tool has no switch and explains why", async () => {
   const { slot } = await show({}, [{ ...tool, rule: "locked" }]);
   expect(await slot.findByText("Always asks")).toBeTruthy();
-  expect(slot.getByText(/marks locked tools as changing something/)).toBeTruthy();
+  expect(slot.getByText(/Locked tools can change something/)).toBeTruthy();
   expect(slot.queryByRole("switch")).toBeNull();
 });
 

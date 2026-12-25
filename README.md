@@ -2,16 +2,17 @@
 
 Apps share their tools with agents through MCP. One app can have hundreds, and a
 chat may load them all before it starts. CLI Manager turns your apps into one
-command, `bb cli-manager`, so agents look up only the tool they need. Anything
-that isn't a reviewed lookup asks you first.
+command, `bb cli-manager`. An agent looks up only the tools it needs, then does the
+job in one short script. Only the script's result goes into the chat. Anything that
+isn't a reviewed lookup asks you first.
 
 As an example, loading all 785 Search Atlas tools takes about 356,000 tokens. The
-guide that replaces them takes under 800. The page shows the figures for your own apps.
+guide that replaces them takes about 1,300. The page shows the figures for your own apps.
 
 ## Install
 
 ```sh
-bb plugin install 'git:https://github.com/itsjustanks/bb-plugin-cli-manager.git@>=0.3.0 <1.0.0'
+bb plugin install 'git:https://github.com/itsjustanks/bb-plugin-cli-manager.git@>=0.4.0 <1.0.0'
 ```
 
 Then open **CLI Manager** in BB's sidebar and connect an app. You never type a
@@ -29,14 +30,36 @@ The plugin runs with full access to your BB server, as every BB plugin does.
 ## What agents run
 
 ```sh
-bb cli-manager find keywords
-bb cli-manager show searchatlas ppc_list_keywords
-bb cli-manager run searchatlas ppc_list_keywords --args '{…}'
-bb cli-manager check
+bb cli-manager find organic keywords
+bb cli-manager code '
+  const { rows } = await searchatlas.se_list_sites({ page_size: 50 });
+  const found = await Promise.all(rows.map(([id]) =>
+    searchatlas.se_get_organic({ site_id: id, view: "keywords" })));
+  return found.map((page, i) => ({ site: rows[i][1], keywords: page.total_count }));
+'
 ```
 
-A bundled skill explains the rest to them. The plugin talks to apps through
+This is the idea behind Cloudflare's [Code Mode](https://blog.cloudflare.com/code-mode/):
+agents are better at writing code than at making tool calls one by one. It needs no
+Cloudflare account here. `bb cli-manager run` is still there for a single call, and a
+bundled skill explains the rest to agents. The plugin talks to apps through
 [mcporter](https://github.com/steipete/mcporter).
+
+## The box a script runs in
+
+- It is [QuickJS](https://github.com/justjake/quickjs-emscripten), a separate JavaScript
+  engine, in a process of its own. A script has no files, network, environment or Node.
+  Where Node supports it, that process is also locked out of the rest of the machine.
+- All a script can do is ask for a tool by name. The plugin outside the box decides, by
+  the same rule as for a single call. Keys and logins never enter the box.
+- Lookups run at once, four at a time, over one connection.
+- When a script can't go on without you, everything it asks for in one app goes on **one
+  card**, with each action and its exact input. **Approve once** runs those and nothing
+  else. A later action asks again. A no ends the script.
+- A script may work for 10 minutes, not counting the time it waits for you, and make 500
+  calls. A card shows at most 50 actions.
+
+The box holds the script, not the agent. An agent in BB also has a shell of its own.
 
 ## CLI Manager or MCP connections?
 
@@ -98,6 +121,25 @@ the page or through `bb cli-manager allow`. Everything else shows an approval
 card, including tools an app adds later. An agent that adds or removes an app
 asks too.
 
+### Apps that run other apps
+
+Composio, Zapier and similar reach many apps through a few tools. The tool's own
+name says nothing about what a call does, so CLI Manager reads the action inside:
+
+- **A lookup** runs at once, after you have allowed lookups in that app. Its name and
+  the app's own description must both say that it only looks something up.
+- **Everything else asks**: anything that sends, changes, deletes or spends, searches
+  you pay for each time, anything that may show a password or key, and anything
+  unclear. The card names the action inside, such as `GMAIL_SEND_EMAIL`.
+- **Several actions in one call** run at once only if every one is a lookup.
+- **Tools that can do anything**, such as a shell or a proxy, always ask.
+- You can let one action run freely, or make it ask again, under the app's tools on
+  the page.
+
+This is a rule about words, not a promise from the app. We ran it over 14,958 actions
+from 82 apps in Composio's public lists: 6,266 count as lookups. If an app describes
+an action wrongly, the rule can be wrong too.
+
 BB lets an agent answer a card from its shell. So the card also fetches a
 one-time code from a route that refuses the `bb` command, plain scripts and
 other machines, and nothing runs without that code. Changes made on the page go
@@ -131,12 +173,16 @@ not a lock like the approval card.
 - `lib/from-user.ts`: tells the user's browser from an agent
 - `lib/app-store.ts`, `lib/apps/`: the connected apps and what runs freely in each
 - `lib/gate.ts`: why a tool asks
+- `lib/inside.ts`, `lib/lookup.ts`: reads the action inside a call to an app such as Composio, and tells a lookup from the rest
+- `lib/code.ts`: runs a script, and puts what it wants to do on a card
+- `lib/box.ts`, `box.mjs`: the sealed box
+- `lib/signature.ts`: how a script calls each tool
 - `lib/sign-in.ts`, `lib/sign-in-page.ts`: signing in through BB, and the page it ends on
 - `lib/directory.ts`: the apps you can pick by name
 - `lib/app-key.ts`, `lib/env-catalog.ts`: apps that use a key
 - `lib/bb-mcp.ts`, `lib/convert.ts`: BB's own MCP connections, what to do about each, and moving them here and back
 - `lib/chat-health.ts`: which chats keep running out of room, and why
-- `lib/connection.ts`, `worker.mjs`: runs mcporter, one process per job, one private folder per app
+- `lib/connection.ts`, `worker.mjs`: runs mcporter, one process per job or script, one private folder per app
 
 ## Checks
 

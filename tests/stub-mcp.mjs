@@ -2,9 +2,12 @@
 // $STUB_LOG, so a test can prove what did and did not reach the server.
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { answerFor, composioTools } from "./composio.ts";
 
 const object = { type: "object", properties: {}, additionalProperties: true };
-const tools = [
+// Named after an app, it stands in for Composio instead.
+const isComposio = process.env.STUB_LOG?.endsWith("composio");
+const tools = isComposio ? composioTools.map(({ hints, ...tool }) => ({ ...tool, inputSchema: { type: "object", ...tool.inputSchema }, annotations: hints })) : [
   { name: "get_balance", description: "Get the account's spendable credit balance.", inputSchema: object, annotations: { readOnlyHint: true } },
   { name: "ppc_list_campaigns", description: "List Google Ads campaigns.", inputSchema: object, annotations: { readOnlyHint: true } },
   { name: "ppc_set_remote_status", description: "Pause or enable ONE campaign in Google Ads.", inputSchema: object },
@@ -19,6 +22,7 @@ const reply = (id, result) => process.stdout.write(`${JSON.stringify({ jsonrpc: 
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
+  if (method === "initialize" && process.env.STUB_LOG) appendFileSync(`${process.env.STUB_LOG}.connections`, "{}\n");
   if (method === "initialize")
     return reply(id, {
       protocolVersion: params.protocolVersion,
@@ -30,6 +34,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if (process.env.STUB_LOG) appendFileSync(process.env.STUB_LOG, `${JSON.stringify(params)}\n`);
     if (params.arguments?.hang) return;
     if (params.arguments?.fail) return reply(id, { isError: true, content: [{ type: "text", text: "stub failure" }] });
+    if (params.name === "COMPOSIO_GET_TOOL_SCHEMAS") return reply(id, { content: [{ type: "text", text: JSON.stringify(answerFor(params.arguments.tool_slugs)) }] });
     return reply(id, { content: [{ type: "text", text: JSON.stringify({ ran: params.name, got: params.arguments }) }] });
   }
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "no such method" } })}\n`);

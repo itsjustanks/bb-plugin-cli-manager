@@ -6,13 +6,16 @@ export interface Tool {
 }
 
 /** Search Atlas puts this in a tool's description when it wants a person asked. */
-const MARKER = /\[REQUIRES CONFIRMATION\]/i;
+export const WANTS_ASKING = /\[REQUIRES CONFIRMATION\]/i;
 
 /** The app itself says this tool changes something, so it asks even if somebody reviewed it. */
 export const isMarked = ({ description, hints }: Tool): boolean =>
-  MARKER.test(description) || hints?.readOnlyHint === false || hints?.destructiveHint === true;
+  WANTS_ASKING.test(description) || hints?.readOnlyHint === false || hints?.destructiveHint === true;
 
-const UNCLEAR = "Changes something, or its cost isn't clear";
+export const UNCLEAR = "Changes something, or its cost isn't clear";
+/** Whether what an app says about a tool talks of spending. A purchase order or credit note is only a document. */
+export const mentionsSpending = (description: string): boolean =>
+  /\b(credits?|HDC|charge[sd]?|purchase|quota|billed)\b/i.test(description.replace(/\b(purchase orders?|credit (notes?|memos?|cards?)|debits and credits)\b/gi, ""));
 
 /** The app says it only looks something up, and nothing suggests it spends credits, contacts people or touches ads. */
 export const isOwnLookup = (tool: Tool): boolean =>
@@ -25,7 +28,7 @@ export function reasonToAsk(tool: Tool, lookups: ReadonlySet<string>): string | 
   const { name, description } = tool;
   if (/^(ppc|ad_studio|ads)_/.test(name)) return "May change ads or ad settings";
   if (/^dpr_|(^|_)(send|reply|sms|email|outreach|invite)(_|$)/.test(name)) return "May contact people";
-  if (/\b(credits?|HDC|charge[sd]?|purchase|quota|billed)\b/i.test(description)) return "May spend credits";
+  if (mentionsSpending(description)) return "May spend credits";
   return UNCLEAR;
 }
 

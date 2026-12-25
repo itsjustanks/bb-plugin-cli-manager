@@ -21,7 +21,14 @@ const pageApp = z.object({
   url: z.string(),
   host: z.string(),
   /** Null until the app has been reached. */
-  tools: z.object({ total: z.number(), free: z.number() }).nullable(),
+  tools: z
+    .object({
+      total: z.number(),
+      free: z.number(),
+      /** Tools that run lookups freely and ask about anything else, going by the action inside each call. */
+      inside: z.number(),
+    })
+    .nullable(),
   /** Roughly what loading every tool into a chat would cost. */
   loadTokens: z.number().nullable(),
   /** Why it can't be reached, when a sign-in would not fix it. */
@@ -36,6 +43,8 @@ const pageApp = z.object({
   example: z.string().nullable(),
   /** Tools that ask now, but that the app itself says only look things up. */
   lookupsToAllow: z.number(),
+  /** Tools that ask now, but run both lookups and changes, so only the lookups can be allowed. */
+  insideToAllow: z.number(),
   /** Ships with the plugin, so disconnecting only signs out. */
   builtIn: z.boolean(),
   /** It is also on in BB's MCP connections, where nothing asks the user first. */
@@ -166,8 +175,10 @@ export type Overview = z.infer<typeof overview>;
 const pageTool = z.object({
   name: z.string(),
   summary: z.string(),
-  /** `locked`: the app marks it as changing something, so it always asks. */
-  rule: z.enum(["free", "asks", "locked"]),
+  /** `inside`: lookups inside it run freely, and anything else asks. `locked`: it can change something, so it always asks. */
+  rule: z.enum(["free", "inside", "asks", "locked"]),
+  /** It runs other actions, so switching it on only frees the lookups. */
+  runsOthers: z.boolean(),
 });
 export type PageTool = z.infer<typeof pageTool>;
 
