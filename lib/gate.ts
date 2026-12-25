@@ -12,6 +12,12 @@ const MARKER = /\[REQUIRES CONFIRMATION\]/i;
 export const isMarked = ({ description, hints }: Tool): boolean =>
   MARKER.test(description) || hints?.readOnlyHint === false || hints?.destructiveHint === true;
 
+const UNCLEAR = "Changes something, or its cost isn't clear";
+
+/** The app says it only looks something up, and nothing suggests it spends credits, contacts people or touches ads. */
+export const isOwnLookup = (tool: Tool): boolean =>
+  tool.hints?.readOnlyHint === true && !isMarked(tool) && reasonToAsk(tool, new Set()) === UNCLEAR;
+
 /** Null when the tool may run at once; otherwise why the user must be asked. */
 export function reasonToAsk(tool: Tool, lookups: ReadonlySet<string>): string | null {
   if (lookups.has(tool.name) && !isMarked(tool)) return null;
@@ -20,7 +26,7 @@ export function reasonToAsk(tool: Tool, lookups: ReadonlySet<string>): string | 
   if (/^(ppc|ad_studio|ads)_/.test(name)) return "May change ads or ad settings";
   if (/^dpr_|(^|_)(send|reply|sms|email|outreach|invite)(_|$)/.test(name)) return "May contact people";
   if (/\b(credits?|HDC|charge[sd]?|purchase|quota|billed)\b/i.test(description)) return "May spend credits";
-  return "Changes something, or its cost isn't clear";
+  return UNCLEAR;
 }
 
 /** A problem to report before anyone is asked to approve a call that cannot work. */

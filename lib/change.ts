@@ -14,5 +14,11 @@ export const changeSchema = z.discriminatedUnion("do", [
   z.object({ do: z.literal("remove"), app: z.string() }).strict(),
   z.object({ do: z.literal("refresh"), app: z.string() }).strict(),
   z.object({ do: z.literal("rule"), app: z.string(), tool: z.string(), free: z.boolean() }).strict(),
+  // Lets every tool run freely that the app itself says only looks things up.
+  z.object({ do: z.literal("allow-lookups"), app: z.string() }).strict(),
+  // Turns one of BB's MCP connections into an app here, and stops chats loading its tools.
+  z.object({ do: z.literal("convert"), connection: z.string() }).strict(),
+  // Undoes that: the connection goes back to how it was, and the app leaves CLI Manager.
+  z.object({ do: z.literal("move-back"), app: z.string() }).strict(),
 ]);
 export type Change = z.infer<typeof changeSchema>;

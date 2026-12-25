@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { writePrivate } from "./files";
 import type { Tool } from "./gate";
+import { messageOf } from "./text";
 
 /** An entry of mcporter's `mcpServers` config. */
 export type ServerDefinition = Record<string, unknown>;
@@ -36,24 +37,33 @@ const WORKER = fileURLToPath(new URL("../worker.mjs", import.meta.url));
  * the app, so no app's sign-in or settings can be used for another.
  */
 export function connectTo(options: {
-  app: { id: string; name: string };
+  app: { id: string; name: string; through?: unknown };
   home: string;
   server: ServerDefinition;
   vaultPassword: () => Promise<string>;
+  /** Anything else the worker needs, kept off the disk. */
+  secrets: () => Promise<Record<string, string>>;
   signal: AbortSignal;
   /** Called when the app can't be used: `signedOut` when a sign-in would fix it. */
   onProblem: (problem: { signedOut: boolean; text: string }) => void;
 }) {
   const { app, home } = options;
-  const signInHint = `Not signed in to ${app.name}. Run \`bb cli-manager sign-in ${app.id}\`.`;
+  const signInHint = app.through
+    ? `BB can't sign in to ${app.name}. The user can fix that in Settings → MCP connections.`
+    : `Not signed in to ${app.name}. Run \`bb cli-manager sign-in ${app.id}\`.`;
   function explain(error = `${app.name} did not answer.`): string {
-    const signedOut = /unauthori[sz]ed|\b401\b|oauth|invalid_token|authorization required/i.test(error);
+    const signedOut = /needs you to sign in|unauthori[sz]ed|\b401\b|oauth|invalid_token|authorization required/i.test(error);
     const text = signedOut ? `${signInHint} (${error})` : error;
-    if (!options.signal.aborted) options.onProblem({ signedOut, text });
+    // The user fixes a converted app's login in BB, so say so instead of offering a sign-in here.
+    if (!options.signal.aborted) options.onProblem({ signedOut: signedOut && !app.through, text });
     return text;
   }
 
-  async function work(job: Job, onMessage: (message: WorkerMessage) => void = () => {}, signal?: AbortSignal) {
+  async function work(
+    job: Job,
+    onMessage: (message: WorkerMessage) => void = () => {},
+    signal?: AbortSignal,
+  ): Promise<WorkerMessage> {
     mkdirSync(home, { recursive: true, mode: 0o700 });
     const configPath = join(home, "mcporter.json");
     const config = {
@@ -63,6 +73,12 @@ export function connectTo(options: {
     };
     writePrivate(configPath, config);
 
+    let secrets: Record<string, string>;
+    try {
+      secrets = await options.secrets();
+    } catch (error) {
+      return { ok: false, error: messageOf(error) };
+    }
     const child = spawn(process.execPath, [WORKER], {
       cwd: home,
       signal: signal ? AbortSignal.any([signal, options.signal]) : options.signal,
@@ -75,6 +91,7 @@ export function connectTo(options: {
         XDG_CACHE_HOME: join(home, "cache"),
         XDG_STATE_HOME: join(home, "state"),
         MCPORTER_VAULT_PASSWORD: await options.vaultPassword(),
+        ...secrets,
       },
     });
     const closed = new Promise<void>((resolve) => {

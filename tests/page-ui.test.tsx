@@ -3,7 +3,7 @@ import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { CHANGE_URL } from "../lib/change";
-import type { Overview, PageApp, PageTool, PastRequest } from "../lib/contract";
+import type { Health, McpConnection, Overview, PageApp, PageTool, PastRequest } from "../lib/contract";
 
 const atlas: PageApp = {
   name: "Atlas",
@@ -14,9 +14,21 @@ const atlas: PageApp = {
   alsoInMcp: false,
   problem: null,
   builtIn: false,
+  login: "own",
+  lookupsToAllow: 0,
   tools: { total: 785, free: 300 },
   loadTokens: 58000,
 };
+const connection: McpConnection = {
+  ...atlas,
+  id: "source",
+  advice: "convert",
+  why: "Large tool list",
+  convert: "one-click",
+  on: true,
+  size: { tools: 785, tokens: 58000 },
+};
+const clear: Health = { days: 7, chatsChecked: 10, chats: [] };
 const signedOut = { ...atlas, tools: null, loadTokens: null };
 const request: PastRequest = {
   appName: "Atlas",
@@ -40,7 +52,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function show(overrides: Partial<Overview> = {}, tools?: PageTool[]) {
+async function show(overrides: Partial<Overview> = {}, tools?: PageTool[], health: Health = clear) {
   const data: Overview = {
     knowsAddress: true,
     apps: [atlas],
@@ -59,19 +71,34 @@ async function show(overrides: Partial<Overview> = {}, tools?: PageTool[]) {
     panel,
     { subPath: tools ? "apps/%61tlas" : "" },
     {
-      rpc: { overview: () => data, tools: () => ({ tools }), tool: () => detail },
+      rpc: {
+        overview: () => data,
+        health: () => health,
+        outside: () => ({
+          machines: [
+            {
+              machine: "Laptop",
+              problem: null,
+              found: [{ ...atlas, state: "added", agent: "Claude", path: "settings", remove: "claude mcp remove atlas" }],
+            },
+          ],
+        }),
+        tools: () => ({ tools }),
+        tool: () => detail,
+      },
     },
   );
   unmount.push(() => slot.lifecycle.unmount());
   await slot.findByRole("heading", { name: tools ? "Atlas tools" : "Your apps" });
+  if (!tools) await slot.findByRole("banner");
   return { slot, data, fetch, button: (name: string | RegExp) => slot.getByRole("button", { name }) };
 }
 
 test("empty page explains why to connect an app without inventing a comparison", async () => {
   const { slot } = await show({ apps: [] });
   expect(slot.getByText(/No apps connected/)).toBeTruthy();
-  expect(slot.getByText(/about 717 tokens/)).toBeTruthy();
-  expect(slot.queryByText("Every tool loaded")).toBeNull();
+  expect(slot.getByRole("button", { name: "Add app" })).toBeTruthy();
+  expect(slot.queryByRole("figure")).toBeNull();
   expect(slot.getByText(/No requests yet/)).toBeTruthy();
 });
 
@@ -79,8 +106,8 @@ test("known costs add up and a missing tool list offers sign-in in a new tab", a
   const { slot, button } = await show({
     apps: [atlas, { ...atlas, id: "other", name: "Other", loadTokens: 2100 }, { ...signedOut, id: "news", name: "News" }],
   });
-  expect(slot.getByText((60100).toLocaleString())).toBeTruthy();
-  expect(slot.getByText(/only includes apps/)).toBeTruthy();
+  expect(slot.getByText(/60,100/)).toBeTruthy();
+
   const row = within(slot.getByRole("region", { name: "News" }));
   expect(row.getByText("Needs sign-in")).toBeTruthy();
   const link = row.getByRole("link", { name: /Sign in to News/ });
@@ -97,13 +124,13 @@ test("known costs add up and a missing tool list offers sign-in in a new tab", a
 test("an app problem and an unsupported connection explain what went wrong", async () => {
   const { slot, fetch, button } = await show({
     apps: [{ ...signedOut, problem: "App unavailable" }],
-    mcp: [{ ...atlas, name: "Broker", problem: "This connection uses a key." }],
+    mcp: [{ ...connection, convert: null, advice: "keep", name: "Broker", why: "This connection uses a key." }],
   });
   expect(slot.getByRole("alert").textContent).toBe("App unavailable");
-  expect(slot.queryByText("Needs sign-in")).toBeNull();
+  expect(slot.queryByRole("link", { name: /Sign in to Atlas/ })).toBeNull();
   expect(slot.getByText(/uses a key/)).toBeTruthy();
-  expect(slot.getByText("1 connection can’t be added yet")).toBeTruthy();
-  expect(slot.queryByRole("button", { name: "Add Broker" })).toBeNull();
+
+  expect(slot.queryByRole("button", { name: /Convert Broker/ })).toBeNull();
   fireEvent.click(button("Check again"));
   await waitFor(() =>
     expect(fetch).toHaveBeenCalledWith(
@@ -124,24 +151,27 @@ test("duplicate access warns about MCP and opens its settings", async () => {
 });
 
 test.each(["form", "connection"])("add via %s focuses the returned app and offers sign-in", async (source) => {
-  const { slot, data, fetch, button } = await show({ apps: [], mcp: [atlas] });
+  const { slot, data, fetch, button } = await show({ apps: [], mcp: [{ ...connection, convert: "sign-in" }] });
   fetch.mockResolvedValueOnce(Response.json({ id: "atlas" }));
   if (source === "form") {
+    fireEvent.click(button("Add app"));
     fireEvent.change(slot.getByLabelText("App name"), { target: { value: atlas.name } });
     const url = slot.getByLabelText("MCP address") as HTMLInputElement;
     fireEvent.change(url, { target: { value: "http://atlas.test" } });
     expect(url.checkValidity()).toBe(false);
     fireEvent.change(url, { target: { value: atlas.url } });
-    fireEvent.click(button("Add app"));
+    fireEvent.submit(url.form!);
   } else {
-    fireEvent.click(button("Add Atlas"));
+    fireEvent.click(button(/Add to sign in Atlas/));
   }
   await waitFor(() =>
     expect(fetch).toHaveBeenCalledWith(
       CHANGE_URL,
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ do: "add", name: atlas.name, url: atlas.url }),
+        body: JSON.stringify(
+          source === "form" ? { do: "add", name: atlas.name, url: atlas.url } : { do: "convert", connection: "source" },
+        ),
       }),
     ),
   );
@@ -155,6 +185,7 @@ test.each(["form", "connection"])("add via %s focuses the returned app and offer
 
 test("disconnect waits for confirmation and keeps the app visible if refused", async () => {
   const { slot, fetch, button } = await show();
+  fireEvent.click(button("Manage Atlas"));
   fireEvent.click(button("Disconnect"));
   fireEvent.click(button("Cancel"));
   expect(fetch).not.toHaveBeenCalled();
@@ -209,24 +240,24 @@ test("search and approval filters work beyond the first page of 785 tools", asyn
     { ...tool, name: "mail", summary: "Send report", rule: "asks" },
     { ...tool, name: "mail_delete", summary: "Delete report", rule: "locked" },
   ]);
-  await slot.findByText("read_0");
+  await slot.findByText("Read 0");
   expect(slot.getAllByRole("listitem")).toHaveLength(25);
   fireEvent.click(button("Next"));
-  expect(slot.getByText("read_25")).toBeTruthy();
+  expect(slot.getByText("Read 25")).toBeTruthy();
   fireEvent.change(slot.getByRole("searchbox"), { target: { value: "MAIL report" } });
   expect(slot.getAllByRole("listitem")).toHaveLength(2);
   fireEvent.click(button("Runs freely"));
   expect(slot.getByText(/No matching tools/)).toBeTruthy();
   fireEvent.click(button("Asks you"));
-  expect(slot.getByText("mail_delete")).toBeTruthy();
-  expect(slot.getByText("mail")).toBeTruthy();
+  expect(slot.getByText("Mail delete")).toBeTruthy();
+  expect(slot.getByText("Mail")).toBeTruthy();
 });
 
 test("detail loads on demand, copies the exact command and keeps the previous rule on a failed change", async () => {
   const { slot, fetch } = await show({}, [tool]);
   const copy = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText: copy } });
-  const name = await slot.findByText(tool.name);
+  const name = await slot.findByText("Get reports");
   expect(slot.queryByText(detail.description)).toBeNull();
   fireEvent.click(name);
   expect(await slot.findByText(detail.description)).toBeTruthy();
@@ -241,4 +272,82 @@ test("detail loads on demand, copies the exact command and keeps the previous ru
   expect((await slot.findByRole("alert")).textContent).toContain("Offline");
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ do: "rule", app: "atlas", tool: tool.name, free: false });
+});
+
+test("parked tools do not count as used or make conversion the chat remedy", async () => {
+  const { slot } = await show({ mcp: [connection] }, undefined, {
+    ...clear,
+    chats: [
+      {
+        threadId: "thr_17",
+        title: "Forecast",
+        cause: "conversation",
+        burst: 6,
+        compactions: 9,
+        lastAt: 1,
+        space: { limit: 167000, conversation: 140000, setup: 10000, mcp: 0, parked: 355866 },
+      },
+    ],
+  });
+  const header = within(slot.getByRole("banner"));
+  expect(header.getByText("150,000")).toBeTruthy();
+  expect(header.getByText(/355,866/)).toBeTruthy();
+  expect(header.getByRole("link").getAttribute("href")).toContain("thr_17");
+  expect(header.queryByRole("button")).toBeNull();
+});
+
+test("converts by BB id, allows app-reported lookups and restores access by app id", async () => {
+  const { slot, fetch, data, button } = await show({ apps: [], mcp: [connection] });
+  fetch.mockResolvedValueOnce(Response.json({ id: atlas.id }));
+  fireEvent.click(button("Convert Atlas"));
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  data.apps = [{ ...atlas, login: "bb", lookupsToAllow: 5 }];
+  data.mcp = [];
+  await slot.behavior.experimental_invalidateRpc(null);
+  fireEvent.click(await slot.findByRole("button", { name: "Allow 5 lookups" }));
+  await waitFor(() => expect((button("Undo conversion") as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(button("Undo conversion"));
+  await slot.findByText(/moved back/);
+  expect(fetch.mock.calls.map((call) => JSON.parse(String(call[1].body)))).toEqual([
+    { do: "convert", connection: "source" },
+    { do: "allow-lookups", app: "atlas" },
+    { do: "move-back", app: "atlas" },
+  ]);
+});
+
+test("a failed conversion keeps the connection and offers retry", async () => {
+  const { slot, fetch, button } = await show({ apps: [], mcp: [connection] });
+  fetch.mockResolvedValueOnce(Response.json({ error: "No access" }, { status: 422 }));
+  fireEvent.click(button("Convert Atlas"));
+  expect((await slot.findByRole("alert")).textContent).toContain("No access");
+  expect((button("Convert Atlas") as HTMLButtonElement).disabled).toBe(false);
+  expect(slot.queryByRole("button", { name: "Undo conversion" })).toBeNull();
+});
+
+test("machine settings load only on request and show how to remove the original", async () => {
+  const { slot, button, fetch } = await show({ mcp: [{ ...connection, advice: "checking", convert: null, size: null }] });
+  expect(slot.inspection.rpcCalls.some((call) => call.method === "outside")).toBe(false);
+  expect(slot.queryByRole("button", { name: /Convert Atlas/ })).toBeNull();
+  fireEvent.click(button(/Check Claude/));
+  expect(await slot.findByText("claude mcp remove atlas")).toBeTruthy();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test("only the five worst chats are drawn until the list is expanded", async () => {
+  const chats = Array.from({ length: 19 }, (_, i) => ({
+    threadId: `thr_${i}`,
+    title: `Project ${i}`,
+    burst: 6,
+    compactions: 8,
+    lastAt: 1,
+    space: null,
+    cause: "unknown" as const,
+  }));
+  const { slot, button } = await show({}, undefined, { ...clear, chatsChecked: 30, chats });
+  expect(slot.getByText("Project 4")).toBeTruthy();
+  expect(slot.queryByText("Project 5")).toBeNull();
+  fireEvent.click(button("Show all 19"));
+  expect(slot.getByText("Project 18")).toBeTruthy();
+  fireEvent.click(button("Show worst 5"));
+  expect(slot.queryByText("Project 18")).toBeNull();
 });

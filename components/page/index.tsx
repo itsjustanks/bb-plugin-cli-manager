@@ -33,7 +33,7 @@ export function ManagerPage({ subPath }: { subPath: string }) {
       key={subPath}
       className="h-full min-h-0 w-full overflow-y-auto px-4 py-6 text-sm text-foreground [overflow-wrap:anywhere] md:px-6 md:py-9"
     >
-      <div className="@container mx-auto w-full max-w-3xl space-y-6">
+      <div className="@container mx-auto w-full max-w-4xl space-y-6">
         <ReadStatus query={overview} what="your apps" />
         {overview.data &&
           (!subPath ? (

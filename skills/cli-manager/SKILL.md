@@ -1,6 +1,6 @@
 ---
 name: cli-manager
-description: Use connected apps from the shell with `bb cli-manager`, starting with Search Atlas (SEO, keywords, rankings, backlinks, site audits, Google Ads and Meta ads, AI/LLM visibility, Google Business Profiles, content, digital PR). Use when a task needs Search Atlas or another app in CLI Manager, or the user asks to connect an app that has many tools.
+description: Use connected apps from the shell with `bb cli-manager`, starting with Search Atlas (SEO, keywords, rankings, backlinks, site audits, Google Ads and Meta ads, AI/LLM visibility, Google Business Profiles, content, digital PR). Use when a task needs Search Atlas or another app in CLI Manager, the user asks to connect an app that has many tools, or a chat keeps compacting and you need to know if MCP tools are the cause.
 ---
 
 # CLI Manager
@@ -36,10 +36,12 @@ credits, contact people or change something, and any tool nobody has reviewed.
 ## Apps
 
 - `bb cli-manager sign-in <app>` gives you a link that doesn't expire. Give it to the user and end your turn. A message arrives when they are done.
-- `bb cli-manager add <short-name> <https address> --name "<Name>" --why "..."` connects an app that has an MCP address. The user approves it. Every tool in a new app asks first. An app that needs an API key can't be added yet.
+- `bb cli-manager add <short-name> <https address> --name "<Name>" --why "..."` connects an app that has an MCP address. The user approves it. Every tool in a new app asks first. An app that needs an API key has to be connected in BB's MCP connections, then converted.
+- `bb cli-manager check` measures BB's MCP connections, and lists chats that keep running out of room with the cause. Use it when the user asks why a chat keeps compacting, or which connections to convert.
+- `bb cli-manager convert <connection> --why "..."` moves one of BB's MCP connections here, with the login it has. The user approves it. Only offer it when `check` says "convert": it doesn't help a chat whose conversation is what fills it.
 - `bb cli-manager allow <app> <tool>... --why "..."` asks the user to let lookups run freely. Read each tool with `show` first, and only offer ones that change nothing and cost nothing.
 - `bb cli-manager ask-first <app> <tool>...` makes tools ask again, at once.
-- `bb cli-manager remove <app> --why "..."` signs out and forgets the app. The user approves it.
+- `bb cli-manager remove <app> --why "..."` signs out and forgets the app. A converted one goes back to BB's MCP connections. The user approves it.
 
 The user can also do all of this on the CLI Manager page in BB's sidebar, which
 lists every tool and has a switch for whether it runs freely.

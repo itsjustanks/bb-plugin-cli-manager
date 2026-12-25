@@ -5,13 +5,13 @@ import { createInterface } from "node:readline";
 
 const object = { type: "object", properties: {}, additionalProperties: true };
 const tools = [
-  { name: "get_balance", description: "Get the account's spendable credit balance.", inputSchema: object },
-  { name: "ppc_list_campaigns", description: "List Google Ads campaigns.", inputSchema: object },
+  { name: "get_balance", description: "Get the account's spendable credit balance.", inputSchema: object, annotations: { readOnlyHint: true } },
+  { name: "ppc_list_campaigns", description: "List Google Ads campaigns.", inputSchema: object, annotations: { readOnlyHint: true } },
   { name: "ppc_set_remote_status", description: "Pause or enable ONE campaign in Google Ads.", inputSchema: object },
   { name: "dpr_send_outreach_email", description: "Send an email to a contact.", inputSchema: object },
   { name: "se_study_keyword", description: "Study ONE keyword.", inputSchema: object },
-  { name: "brand_new_tool", description: "Reads things, honest.", inputSchema: object },
-  { name: "ppc_get_keyword_bid", description: "[REQUIRES CONFIRMATION] Now does more than read.", inputSchema: object },
+  { name: "brand_new_tool", description: "Reads things, honest.", inputSchema: object, annotations: { readOnlyHint: true } },
+  { name: "ppc_get_keyword_bid", description: "[REQUIRES CONFIRMATION] Now does more than read.", inputSchema: object, annotations: { readOnlyHint: true } },
   { name: "se_get_links", description: "Backlinks.", inputSchema: object, annotations: { readOnlyHint: false } },
 ];
 const reply = (id, result) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);

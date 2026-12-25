@@ -3,9 +3,12 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { cliCommand, defineCli, experimental_PluginRpcRefusal as RpcRefusal, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { createAppStore, MANAGER_ID, type App, type BuiltInApp } from "./app-store";
+import { askBbForPass, createBbMcp, type AskForPass } from "./bb-mcp";
 import { createApprovals, report, type CardText } from "./approvals";
+import { createChatHealth } from "./chat-health";
 import { connectTo, type CallOutcome, type ServerDefinition } from "./connection";
-import { rpcContract } from "./contract";
+import { rpcContract, type ChatHealth } from "./contract";
+import { createConverter } from "./convert";
 import { readJson, writePrivate } from "./files";
 import { inputProblem, isMarked, reasonToAsk, search, type Tool } from "./gate";
 import { servePage } from "./page";
@@ -17,7 +20,11 @@ const CALL_TIMEOUT = 5 * 60_000;
 const MAX_INPUT = 40_000;
 const MANAGER = "CLI Manager";
 
-export function createPlugin(builtIn: BuiltInApp[], serverFor: (app: App, bbAddress: string) => ServerDefinition) {
+export function createPlugin(
+  builtIn: BuiltInApp[],
+  serverFor: (app: App, bbAddress: string) => ServerDefinition,
+  forTests: { askForPass?: AskForPass; bbServer?: (slug: string) => ServerDefinition } = {},
+) {
   return async function plugin(bb: BbPluginApi): Promise<void> {
     const settings = bb.settings.define({
       bbAddress: {
@@ -60,13 +67,17 @@ export function createPlugin(builtIn: BuiltInApp[], serverFor: (app: App, bbAddr
     /** Why each app that can't be reached can't be, when a sign-in would not fix it. */
     const problems = new Map<string, string>();
     const apps = createAppStore(directory, builtIn);
+    const mcp = createBbMcp(bb, { askForPass: forTests.askForPass ?? askBbForPass, onChange: showChanges, signal });
+    const converter = createConverter({ mcp, apps, refreshTools: (app) => refreshTools(app) });
+    const health = createChatHealth(bb, showChanges);
     const approvals = createApprovals(bb, { directory: join(directory, "requests"), signal, tell, onChange: () => showChanges() });
     const connect = (app: App) =>
       connectTo({
         app,
         home: join(apps.folder(app.id), "mcporter"),
-        server: serverFor(app, bbAddress()),
+        server: app.through ? (forTests.bbServer ?? mcp.server)(app.through.slug) : serverFor(app, bbAddress()),
         vaultPassword,
+        secrets: async () => (app.through ? await mcp.pass() : {}),
         signal,
         onProblem: ({ signedOut, text }) => {
           if (signedOut) rmSync(listFile(app), { force: true }); // so the screens offer a sign-in
@@ -80,6 +91,7 @@ export function createPlugin(builtIn: BuiltInApp[], serverFor: (app: App, bbAddr
     const page = servePage(bb, {
       apps,
       approvals,
+      converter,
       savedTools: (app) => savedTools(app)?.tools ?? null,
       refreshTools,
       problemWith: (app) => problems.get(app.id) ?? null,
@@ -94,6 +106,9 @@ export function createPlugin(builtIn: BuiltInApp[], serverFor: (app: App, bbAddr
     bb.rpc.register(rpcContract, {
       overview: () => page.overview(),
       waiting: () => approvals.openRequests().filter(({ state }) => state === "waiting").length,
+      health: () => health.all(),
+      chat: ({ threadId }) => health.ofChat(threadId).catch(() => null),
+      outside: async () => ({ machines: await converter.outside() }),
       tools: ({ app }) => ({ tools: page.tools(app) }),
       tool: ({ app, tool }) => page.tool(app, tool),
       // Only reads what is saved, so opening a chat never waits for an app.
@@ -115,6 +130,26 @@ export function createPlugin(builtIn: BuiltInApp[], serverFor: (app: App, bbAddr
       },
     });
     bb.events.on("thread.deleted", ({ thread }) => apps.forgetThread(thread.id));
+
+    // A new project starts with every BB connection on, so switch the converted ones off there too.
+    const covered = new Set<string>();
+    const cover = (projectId: string) => {
+      if (covered.has(projectId) || !apps.list().some((app) => app.through)) return;
+      covered.add(projectId);
+      converter.keepOff().catch((error: unknown) => {
+        covered.delete(projectId);
+        bb.log.warn(`could not switch converted apps off in a new project: ${messageOf(error)}`);
+      });
+    };
+    bb.events.on("thread.created", ({ thread }) => cover(thread.projectId));
+
+    // The skill can't name apps the user added, so tell each chat what is here.
+    bb.agents.contributeInstructions(({ threadId }) => {
+      const ready = apps.list().filter((app) => apps.isOn(app.id, threadId) && savedTools(app));
+      if (ready.length === 0) return null;
+      const names = ready.map(({ id, name }) => (name.toLowerCase() === id ? id : `${name} (${id})`)).join(", ");
+      return `Apps in CLI Manager: ${names}. They are not among your MCP tools. Find their tools with \`bb cli-manager find <words>\`; the cli-manager skill has the rest.`;
+    });
 
     /** The app, unless the user switched it off in the thread that asks. */
     function usable(id: string, threadId: string | undefined): App {
@@ -179,14 +214,17 @@ export function createPlugin(builtIn: BuiltInApp[], serverFor: (app: App, bbAddr
       ctx: { threadId?: string; signal?: AbortSignal },
       options: { why?: string; wait: number },
       change: { tool: string; args: Record<string, unknown> } & Pick<CardText, "heading" | "reason" | "target" | "action" | "input" | "description">,
-      apply: () => string,
+      apply: () => string | Promise<string>,
     ) {
       const { tool, args, ...card } = change;
       const { threadId, why } = needsUser(ctx.threadId, options.why, `\`${tool}\``);
-      const entry = approvals.ask({ threadId, appId: MANAGER_ID, tool, args }, MANAGER, { ...card, why }, async () => ({
-        status: "ok",
-        text: apply(),
-      }));
+      const entry = approvals.ask({ threadId, appId: MANAGER_ID, tool, args }, MANAGER, { ...card, why }, async () => {
+        try {
+          return { status: "ok", text: await apply() };
+        } catch (error) {
+          return { status: "error", text: messageOf(error) };
+        }
+      });
       return await approvals.waitFor(entry, options.wait, ctx.signal, false);
     }
 
@@ -363,8 +401,61 @@ export function createPlugin(builtIn: BuiltInApp[], serverFor: (app: App, bbAddr
               );
             },
           }),
+          check: cliCommand({
+            summary: "Say which MCP connections take up chat space, and which chats keep running out of room",
+            async run() {
+              const { connections } = await mcp.list();
+              await Promise.all(connections.map((connection) => mcp.measure(connection)));
+              const { mcp: found } = await converter.connections();
+              const { chats, chatsChecked, days } = await health.all();
+              const sizes = found.map(({ name, size, advice, why }) => {
+                const cost = size ? `${size.tools} tools, about ${size.tokens.toLocaleString("en-US")} tokens` : "size unknown";
+                return `  ${name}  [${advice === "convert" ? "convert" : "leave"}]  ${cost}\n    ${why}`;
+              });
+              return out(
+                [
+                  "BB's MCP connections:",
+                  ...(sizes.length > 0 ? sizes : ["  None outside CLI Manager."]),
+                  "",
+                  `Chats that compacted 3 or more times within 15 minutes, of ${chatsChecked} used in the last ${days} days:`,
+                  ...(chats.length > 0 ? chats.map(describeChat) : ["  None."]),
+                ].join("\n"),
+              );
+            },
+          }),
+          convert: cliCommand({
+            summary: "Move one of BB's MCP connections here, so chats stop loading its tools. Asks the user",
+            positionals: [{ name: "connection", description: "Its short name, from `bb mcp-gateway list`", required: true }],
+            options: { why, wait },
+            async run({ positionals, options }, ctx) {
+              const found = (await mcp.list()).connections.find(({ slug, id }) => slug === positionals.connection || id === positionals.connection);
+              if (!found) throw new PluginCliError(`BB has no MCP connection "${positionals.connection}".`, { hint: "See `bb mcp-gateway list`." });
+              return await askAboutManager(
+                ctx,
+                options,
+                {
+                  tool: "convert",
+                  args: { connection: found.id },
+                  heading: `Move ${found.name} to CLI Manager?`,
+                  reason: "Changes which chats can use it",
+                  target: MANAGER,
+                  action: `${found.name} (${found.slug})`,
+                  input: found.url,
+                  description:
+                    "Chats stop loading its tools. Agents use it through `bb cli-manager` instead, and every tool asks you first until you allow it. It keeps using the login BB has. You can move it back on the CLI Manager page.",
+                },
+                async () => {
+                  const app = apps.get(await converter.convert(found.id));
+                  showChanges();
+                  return savedTools(app)
+                    ? `${found.name} is in CLI Manager as ${app.id}. Find its tools with \`bb cli-manager find <words> --app ${app.id}\`.`
+                    : `${found.name} is in CLI Manager as ${app.id}. Next, run \`bb cli-manager sign-in ${app.id}\`.`;
+                },
+              );
+            },
+          }),
           remove: cliCommand({
-            summary: "Sign out of an app and forget it. Asks the user",
+            summary: "Forget an app and its sign-in. A converted app goes back to BB's MCP connections. Asks the user",
             positionals: [appName],
             options: { why, wait },
             async run({ positionals, options }, ctx) {
@@ -376,16 +467,22 @@ export function createPlugin(builtIn: BuiltInApp[], serverFor: (app: App, bbAddr
                   tool: "remove",
                   args: { app: app.id },
                   heading: `Disconnect ${app.name}?`,
-                  reason: "Agents lose access to this app until you sign in again",
+                  reason: app.through
+                    ? "Chats go back to loading its tools, and nothing asks you first there"
+                    : "Agents lose access to this app until you sign in again",
                   target: MANAGER,
                   action: `${app.name} (${app.id})`,
                   input: app.url,
-                  description: "Deletes the saved sign-in and your list of tools that run freely.",
+                  description: app.through
+                    ? "Puts it back in BB's MCP connections as it was, and deletes your list of tools that run freely."
+                    : "Deletes the saved sign-in and your list of tools that run freely.",
                 },
-                () => {
-                  apps.remove(app.id);
+                async () => {
+                  await converter.remove(app);
                   showChanges();
-                  return `${app.name} is disconnected and its saved sign-in is deleted.`;
+                  return app.through
+                    ? `${app.name} is back in BB's MCP connections.`
+                    : `${app.name} is disconnected and its saved sign-in is deleted.`;
                 },
               );
             },
@@ -459,6 +556,16 @@ export function createPlugin(builtIn: BuiltInApp[], serverFor: (app: App, bbAddr
 }
 
 const out = (text: string) => ({ exitCode: 0, stdout: `${text}\n` });
+
+const CAUSES: Record<ChatHealth["cause"], string> = {
+  mcp: "Loaded MCP tools take much of the space",
+  setup: "The system prompt, skills and memory files take most of the space",
+  conversation: "The conversation itself fills the space, not MCP tools",
+  unknown: "The cause is unclear",
+};
+const describeChat = ({ threadId, title, burst, cause }: ChatHealth) =>
+  `  ${threadId}  ${title}\n    ${burst} times in 15 minutes. ${CAUSES[cause]}.`;
+
 const targetOf = (app: App) => `${app.name} · ${new URL(app.url).host}`;
 
 function fail(error: unknown): never {

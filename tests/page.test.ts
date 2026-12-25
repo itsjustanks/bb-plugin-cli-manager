@@ -16,6 +16,8 @@ afterEach(async () => {
 });
 
 const connection = (name: string, url: string, extra = {}) => ({
+  id: name,
+  slug: name,
   name,
   url,
   enabled: true,
@@ -33,7 +35,7 @@ async function setup(connections: object[] | Error = [], appUrl: string | null =
   }));
   const callRpc = async () => {
     if (connections instanceof Error) throw connections;
-    return { connections };
+    return { connections, projects: [{ id: "proj_1" }] };
   };
   const { bb, harness } = createFakePluginHost({
     pluginId: "cli-manager",
@@ -102,29 +104,17 @@ test("names that would share a short name each get their own", async () => {
   expect(await (await world.change({ ...PAID, name: "Paid (Media)", url: "https://other.test/mcp" })).json()).toEqual({ id: "paid-media-2" });
 });
 
-test("MCP connections are offered, the ones that can be added first, with the reason when one can't", async () => {
-  const world = await setup([
-    connection("Mailer", "https://mailer.test/mcp", { headerNames: ["x-key"] }),
-    connection("Helpdesk", "https://help.test/mcp", { enabled: false }),
-    connection("Bank", "https://bank.test/mcp", { homeProjectId: "proj_1" }),
-    connection("Search Atlas", "https://mcp.searchatlas.com/mcp/", { enabled: false }),
-  ]);
-  const { mcp, apps } = await world.overview();
-  expect(mcp).toEqual([
-    { name: "Helpdesk", url: "https://help.test/mcp", host: "help.test", problem: null },
-    expect.objectContaining({ name: "Mailer", problem: expect.stringContaining("uses a key") }),
-    expect.objectContaining({ name: "Bank", problem: expect.stringContaining("one project") }),
-  ]);
-  expect(apps[0]!.alsoInMcp).toBe(false); // it is there, but switched off
+test.each([
+  [{ enabled: true }, true],
+  [{ enabled: false, projects: [{ projectId: "proj_1", enabled: true }] }, true],
+  [{ enabled: true, projects: [{ projectId: "proj_1", enabled: false }] }, false],
+  [{ enabled: false }, false],
+])("an app is flagged only when chats also load it from MCP connections (%o)", async (extra, flagged) => {
+  const world = await setup([connection("Search Atlas", "https://mcp.searchatlas.com/mcp/", extra)]);
+  const { apps, mcp } = await world.overview();
+  expect(apps[0]!.alsoInMcp).toBe(flagged);
+  expect(mcp).toEqual([]); // already an app here, so it isn't offered
 });
-
-test.each([[{ enabled: true }], [{ enabled: false, projects: [{ enabled: true }] }]])(
-  "an app that is also on in MCP connections is flagged (%o)",
-  async (extra) => {
-    const world = await setup([connection("Search Atlas", "https://mcp.searchatlas.com/mcp/", extra)]);
-    expect((await world.overview()).apps[0]!.alsoInMcp).toBe(true);
-  },
-);
 
 test("the page still works when MCP connections can't be read", async () => {
   const world = await setup(new Error("off"));

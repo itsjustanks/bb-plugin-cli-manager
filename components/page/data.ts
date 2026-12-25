@@ -28,3 +28,6 @@ export function useOverview() {
 
 export const useTools = (app: string) => useRpcQuery({ contract: rpcContract, method: "tools", input: { app } });
 export const useTool = (app: string, tool: string) => useRpcQuery({ contract: rpcContract, method: "tool", input: { app, tool } });
+
+export const useHealth = () => useRpcQuery({ contract: rpcContract, method: "health", input: null });
+export const useOutside = () => useRpcQuery({ contract: rpcContract, method: "outside", input: null });

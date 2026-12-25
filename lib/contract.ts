@@ -24,6 +24,10 @@ const pageApp = z.object({
   loadTokens: z.number().nullable(),
   /** Why it can't be reached, when a sign-in would not fix it. */
   problem: z.string().nullable(),
+  /** `bb`: it was converted, and uses the login BB's MCP connections already hold. `own`: it signed in here. */
+  login: z.enum(["own", "bb"]),
+  /** Tools that ask now, but that the app itself says only look things up. */
+  lookupsToAllow: z.number(),
   /** Ships with the plugin, so disconnecting only signs out. */
   builtIn: z.boolean(),
   /** It is also on in BB's MCP connections, where nothing asks the user first. */
@@ -33,13 +37,75 @@ const pageApp = z.object({
 export type PageApp = z.infer<typeof pageApp>;
 
 const mcpConnection = z.object({
+  id: z.string(),
   name: z.string(),
   url: z.string(),
   host: z.string(),
-  /** Why it can't become a command, or null. */
-  problem: z.string().nullable(),
+  /** Whether any chat loads it now. */
+  on: z.boolean(),
+  /** How many tools it has, and roughly the chat space they take if an agent loads them all. Null when unknown. */
+  size: z.object({ tools: z.number(), tokens: z.number() }).nullable(),
+  /** `checking`: its size is being measured. */
+  advice: z.enum(["checking", "convert", "keep"]),
+  /** Why, in a sentence for the user. */
+  why: z.string(),
+  /** `one-click`: uses the login BB already has. `sign-in`: the user signs in once afterwards. Null: it can't be converted. */
+  convert: z.enum(["one-click", "sign-in"]).nullable(),
 });
 export type McpConnection = z.infer<typeof mcpConnection>;
+
+const chatHealth = z.object({
+  threadId: z.string(),
+  title: z.string(),
+  /** How often it compacted lately, and the most within any 15 minutes. */
+  compactions: z.number(),
+  burst: z.number(),
+  lastAt: z.number(),
+  /** The size at which it compacts, and what filled it at last count, in tokens. Null when the agent doesn't report it. */
+  space: z
+    .object({
+      limit: z.number(),
+      conversation: z.number(),
+      /** MCP tools that were really loaded. */
+      mcp: z.number(),
+      /** Everything else that is there before the first message: system prompt, skills, memory files. */
+      setup: z.number(),
+      /** MCP tools the agent keeps out until it needs them. They take no space. */
+      parked: z.number(),
+    })
+    .nullable(),
+  cause: z.enum(["mcp", "setup", "conversation", "unknown"]),
+});
+export type ChatHealth = z.infer<typeof chatHealth>;
+
+const health = z.object({
+  days: z.number(),
+  chatsChecked: z.number(),
+  /** Chats that compacted at least three times within 15 minutes, worst first. */
+  chats: z.array(chatHealth),
+});
+export type Health = z.infer<typeof health>;
+
+/** A connection kept in an agent's own settings, where BB can't switch it off. */
+const outsideConnection = z.object({
+  id: z.string(),
+  name: z.string(),
+  agent: z.string(),
+  path: z.string(),
+  url: z.string(),
+  host: z.string(),
+  /** `ready`: it can be added here. `key`: it uses a key, so it has to go through BB's MCP connections first. `added`: it is here already. */
+  state: z.enum(["ready", "key", "added"]),
+  /** What to run on that machine to remove the original. */
+  remove: z.string().nullable(),
+});
+const machineSettings = z.object({
+  machine: z.string(),
+  /** Why it couldn't be read, or null. */
+  problem: z.string().nullable(),
+  found: z.array(outsideConnection),
+});
+export type MachineSettings = z.infer<typeof machineSettings>;
 
 const readyCommand = z.object({ command: z.string(), name: z.string() });
 
@@ -58,7 +124,7 @@ const overview = z.object({
   /** False until BB knows which address the user opens it at, which signing in needs. */
   knowsAddress: z.boolean(),
   apps: z.array(pageApp),
-  /** BB's MCP connections that are not in CLI Manager yet, the ones that can be added first. */
+  /** BB's MCP connections that are not in CLI Manager yet, the ones worth converting first. */
   mcp: z.array(mcpConnection),
   /** Commands already installed on the BB server, which agents use directly. */
   commands: z.array(readyCommand),
@@ -89,6 +155,12 @@ export const rpcContract = {
   overview: { input: z.null(), output: overview },
   /** How many requests wait for the user. Every BB screen reads it, so it stays small. */
   waiting: { input: z.null(), output: z.number() },
+  /** Which chats keep compacting, and why. */
+  health: { input: z.null(), output: health },
+  /** The same for one chat. Null when it is fine. */
+  chat: { input: z.object({ threadId: z.string() }).strict(), output: chatHealth.nullable() },
+  /** Connections in the agents' own settings, on every machine that is online. Slower, so only read it when asked. */
+  outside: { input: z.null(), output: z.object({ machines: z.array(machineSettings) }) },
   tools: { input: z.object({ app: z.string() }).strict(), output: z.object({ tools: z.array(pageTool) }) },
   tool: { input: z.object({ app: z.string(), tool: z.string() }).strict(), output: toolDetail },
 } satisfies PluginRpcContract;

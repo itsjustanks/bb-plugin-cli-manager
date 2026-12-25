@@ -3,40 +3,19 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { SETTINGS_CARD_CLASS } from "@/components/ui/settings-section";
+import { Lookups } from "./apps";
+import { fmt } from "./space";
 import type { PageApp, PageTool } from "@/lib/contract";
 import { useTool, useTools } from "./data";
-import { ReadStatus, SignIn, useChange } from "./shared";
+import { CopyCommand, ReadStatus, SignIn, useChange } from "./shared";
 
 const pageSize = 25;
+function title(name: string) {
+  const words = name.replace(/[_-]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 const filters = ["All", "Runs freely", "Asks you"] as const;
 type Filter = (typeof filters)[number];
-
-function CopyCommand({ command }: { command: string }) {
-  const [status, setStatus] = useState("");
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(command);
-      setStatus("Copied");
-    } catch {
-      setStatus("Couldn’t copy. Select the command and copy it manually.");
-    }
-  }
-  return (
-    <div className="space-y-1.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">Command</h3>
-        <span role="status" className="ml-auto text-muted-foreground">
-          {status}
-        </span>
-        <Button size="sm" variant="outline" onClick={() => void copy()}>
-          <Icon name="Copy" aria-hidden /> Copy command
-        </Button>
-      </div>
-      <pre className="select-text whitespace-pre-wrap rounded-md bg-muted p-3">{command}</pre>
-    </div>
-  );
-}
 
 function ToolDetail({ app, tool }: { app: string; tool: string }) {
   const query = useTool(app, tool);
@@ -74,7 +53,7 @@ function ToolRow({ app, tool, lockId }: { app: PageApp; tool: PageTool; lockId: 
   const free = tool.rule === "free";
   const locked = tool.rule === "locked";
   return (
-    <li className="space-y-1 py-3.5 first:pt-0 last:pb-0">
+    <li className="space-y-1 px-3 py-3 hover:bg-muted/30 @min-[32rem]:px-4">
       <div className="flex flex-col gap-1 @min-[32rem]:flex-row @min-[32rem]:items-start @min-[32rem]:gap-4">
         <button
           className="group flex min-w-0 flex-1 cursor-pointer gap-2 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -89,9 +68,11 @@ function ToolRow({ app, tool, lockId }: { app: PageApp; tool: PageTool; lockId: 
             aria-hidden
           />
           <span className="min-w-0">
-            <span className="block font-mono text-xs font-medium leading-5 group-hover:underline">{tool.name}</span>
-            {!open && (
-              <span className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+            <span className="block text-sm font-medium leading-5 group-hover:underline">{title(tool.name)}</span>
+            {open ? (
+              <code className="select-text text-xs text-muted-foreground">{tool.name}</code>
+            ) : (
+              <span className="mt-0.5 line-clamp-1 text-xs leading-relaxed text-muted-foreground">
                 {tool.summary.replace(/ *\u2014 */g, ", ")}
               </span>
             )}
@@ -139,6 +120,8 @@ function ToolList({ app, tools }: { app: PageApp; tools: PageTool[] }) {
     const text = `${tool.name} ${tool.summary}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
+  const free = tools.filter((t) => t.rule === "free").length;
+  const counts = { All: tools.length, "Runs freely": free, "Asks you": tools.length - free };
   const count = matches.length;
   const lastPage = Math.max(0, Math.ceil(count / pageSize) - 1);
   const current = Math.min(page, lastPage);
@@ -170,13 +153,14 @@ function ToolList({ app, tools }: { app: PageApp; tools: PageTool[] }) {
               variant="ghost"
               size="sm"
               aria-pressed={filter === option}
-              className="flex-1 px-2.5 text-muted-foreground aria-pressed:bg-card aria-pressed:shadow-xs"
+              aria-label={option}
+              className="flex-1 gap-1.5 px-2 text-muted-foreground aria-pressed:bg-card aria-pressed:shadow-xs"
               onClick={() => {
                 setFilter(option);
                 setPage(0);
               }}
             >
-              {option}
+              {option} <span className="tabular-nums text-muted-foreground">{fmt(counts[option])}</span>
             </Button>
           ))}
         </div>
@@ -187,7 +171,19 @@ function ToolList({ app, tools }: { app: PageApp; tools: PageTool[] }) {
           {count.toLocaleString()} {count === 1 ? "tool" : "tools"}
         </p>
         {lastPage > 0 && (
-          <div className="flex gap-1">
+          <div className="flex items-center gap-1">
+            <select
+              className="cursor-pointer rounded-md border border-input bg-card px-1 py-1 text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label="Page"
+              value={current}
+              onChange={(event) => setPage(Number(event.target.value))}
+            >
+              {Array.from({ length: lastPage + 1 }, (_, i) => (
+                <option value={i} key={i}>
+                  {i + 1} / {lastPage + 1}
+                </option>
+              ))}
+            </select>
             <Button variant="ghost" size="sm" className="gap-1 px-1.5" disabled={!current} onClick={() => setPage(current - 1)}>
               <Icon name="ChevronLeft" aria-hidden /> Previous
             </Button>
@@ -210,7 +206,7 @@ function ToolList({ app, tools }: { app: PageApp; tools: PageTool[] }) {
         </p>
       )}
       {count ? (
-        <ul className={`${SETTINGS_CARD_CLASS} divide-y divide-border`}>
+        <ul className="divide-y divide-border rounded-lg border border-border bg-card">
           {visible.map((tool) => (
             <ToolRow key={tool.name} app={app} tool={tool} lockId={lockId} />
           ))}
@@ -242,9 +238,10 @@ export function Tools({ app }: { app: PageApp }) {
       <header className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight">{app.name} tools</h1>
         <p className="max-w-prose text-muted-foreground">
-          Open a tool to see what it does. Turn its switch on to let agents run it in any chat without asking you.
+          Select a tool for details. Switch it on to let agents use it without asking in any chat.
         </p>
       </header>
+      <Lookups app={app} />
       {app.problem && (
         <p role="alert" className="text-destructive">
           {app.problem}
@@ -257,7 +254,8 @@ export function Tools({ app }: { app: PageApp }) {
         ) : app.tools ? (
           <p>This app has no tools to show.</p>
         ) : (
-          !app.problem && <SignIn app={app} />
+          !app.problem &&
+          (app.login === "bb" ? <p>Tool list unavailable. Check the connection in Your apps.</p> : <SignIn app={app} />)
         ))}
     </>
   );

@@ -68,3 +68,29 @@ export function SignIn({ app }: { app: PageApp }) {
     </Button>
   );
 }
+
+export function CopyCommand({ command }: { command: string }) {
+  const [status, setStatus] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(command);
+      setStatus("Copied");
+    } catch {
+      setStatus("Couldn’t copy. Select the command and copy it manually.");
+    }
+  }
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-medium">Command</h3>
+        <span role="status" className="ml-auto text-muted-foreground">
+          {status}
+        </span>
+        <Button size="sm" variant="outline" onClick={() => void copy()}>
+          <Icon name="Copy" aria-hidden /> Copy command
+        </Button>
+      </div>
+      <pre className="select-text whitespace-pre-wrap rounded-md bg-muted p-3">{command}</pre>
+    </div>
+  );
+}

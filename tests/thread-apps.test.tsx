@@ -2,7 +2,7 @@
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { fireEvent } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import type { ThreadApp } from "../lib/contract";
+import type { ChatHealth, ThreadApp } from "../lib/contract";
 
 const atlas: ThreadApp = {
   id: "searchatlas",
@@ -13,7 +13,12 @@ const atlas: ThreadApp = {
   signInUrl: "https://bb.test/sign-in?app=searchatlas",
 };
 
-async function show(place: "card" | "info", app: ThreadApp, setOn = vi.fn((_change: unknown) => null)) {
+async function show(
+  place: "card" | "info",
+  app: ThreadApp,
+  setOn = vi.fn((_change: unknown) => null),
+  issue: ChatHealth | null = null,
+) {
   let current = app;
   const plugin = await loadPluginApp(() => import("../app"));
   const slot = renderSlot(
@@ -21,6 +26,7 @@ async function show(place: "card" | "info", app: ThreadApp, setOn = vi.fn((_chan
     { threadId: "thr_1", projectId: "p1", environment: null } as never,
     {
       rpc: {
+        chat: () => issue,
         apps: () => ({ apps: [current] }),
         setOn: (change: { on: boolean }) => {
           const result = setOn(change);
@@ -59,6 +65,23 @@ test("a switch that fails goes back and says so", async () => {
   const { slot } = await show("card", atlas, refuse as never);
   fireEvent.click(slot.getByRole("switch"));
   expect((await slot.findByRole("alert")).textContent).toContain("Try again");
+  expect(slot.getByRole("switch").getAttribute("aria-checked")).toBe("true");
+  slot.lifecycle.unmount();
+});
+
+test.each(["card", "info"] as const)("a chat with repeated summaries can open the manager from %s", async (place) => {
+  const { slot } = await show(place, atlas, undefined, {
+    threadId: "thr_1",
+    title: "Campaign",
+    burst: 6,
+    compactions: 7,
+    lastAt: 1,
+    cause: "mcp",
+    space: { mcp: 25000, conversation: 120000, setup: 3000, limit: 167000, parked: 8000 },
+  });
+  fireEvent.click(await slot.findByRole("button", { name: "Review connections" }));
+  expect(slot.inspection.navigateCalls).toContainEqual({ method: "toPluginPanel", path: "home" });
+  expect(slot.getByText(/6 times/)).toBeTruthy();
   expect(slot.getByRole("switch").getAttribute("aria-checked")).toBe("true");
   slot.lifecycle.unmount();
 });

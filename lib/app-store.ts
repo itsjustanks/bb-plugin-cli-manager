@@ -1,12 +1,15 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { PluginCliError } from "@get-bb/plugin-sdk";
+import type { Before } from "./bb-mcp";
 import { readJson, writePrivate } from "./files";
 
 export interface AppAddress {
   id: string;
   name: string;
   url: string;
+  /** Set on a converted app: the BB connection that holds its login, and how it was set before. */
+  through?: { connection: string; slug: string; before: Before };
 }
 
 /** An app that ships with the plugin, with the lookups somebody has reviewed. */
@@ -64,22 +67,25 @@ export function createAppStore(directory: string, builtIn: BuiltInApp[]) {
       throw new PluginCliError(`There is no app "${id}".`, { hint: `Connected apps: ${list().map((entry) => entry.id).join(", ")}` });
     },
     /** Why this app can't be added, or null. */
-    problemWith({ id, name, url }: AppAddress): string | null {
+    problemWith({ id, name, url, through }: AppAddress): string | null {
       if (!/^[a-z][a-z0-9-]{1,30}$/.test(id) || id === MANAGER_ID)
         return "Use a short name of lowercase letters, numbers and dashes.";
-      if (!/^[\p{L}\p{N} .&'()-]{1,60}$/u.test(name)) return "Use a plain name of up to 60 letters and numbers.";
+      if (!/^[\p{L}\p{N} .&'():·-]{1,60}$/u.test(name)) return "Use a plain name of up to 60 letters and numbers.";
       let address: URL;
       try {
         address = new URL(url);
       } catch {
         return "That isn't a web address.";
       }
-      if (address.protocol !== "https:") return "The address must start with https://.";
-      if (address.username || address.password || /key|token|secret|password/i.test(address.search))
-        return "That address has a password or key in it. Use the address without it.";
-      const clash = list().find(
-        (app) => app.id === id || app.name.toLowerCase() === name.toLowerCase() || new URL(app.url).href === address.href,
-      );
+      // BB holds the address and login of a converted app, and may have several accounts at one address.
+      if (!through) {
+        if (address.protocol !== "https:") return "The address must start with https://.";
+        if (address.username || address.password || /key|token|secret|password/i.test(address.search))
+          return "That address has a password or key in it. Use the address without it.";
+      }
+      const isSame = (app: App) =>
+        through ? app.through?.connection === through.connection : !app.through && new URL(app.url).href === address.href;
+      const clash = list().find((app) => app.id === id || app.name.toLowerCase() === name.toLowerCase() || isSame(app));
       return clash ? `${clash.name} (${clash.id}) already uses that short name, name or address.` : null;
     },
     add(app: AppAddress): void {

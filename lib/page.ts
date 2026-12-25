@@ -2,14 +2,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
-import { z } from "zod";
 import type { App, createAppStore } from "./app-store";
 import type { createApprovals } from "./approvals";
 import { changeSchema, type Change } from "./change";
-import type { McpConnection, Overview, PageTool, ToolDetail } from "./contract";
+import type { createConverter } from "./convert";
+import type { Overview, PageTool, ToolDetail } from "./contract";
 import { isFromUser } from "./from-user";
-import { isMarked, reasonToAsk, type Tool } from "./gate";
-import { firstSentence, messageOf } from "./text";
+import { isMarked, isOwnLookup, reasonToAsk, type Tool } from "./gate";
+import { firstSentence, messageOf, tokens } from "./text";
 
 /** Good commands that apps ship themselves. Agents use these directly, so they skip CLI Manager and its card. */
 const READY_COMMANDS = [
@@ -26,29 +26,13 @@ const READY_COMMANDS = [
 ];
 const GUIDE = fileURLToPath(new URL("../skills/cli-manager/SKILL.md", import.meta.url));
 
-const mcpConnections = z.object({
-  connections: z.array(
-    z.looseObject({
-      name: z.string(),
-      url: z.string(),
-      enabled: z.boolean(),
-      homeProjectId: z.string().nullable(),
-      headerNames: z.array(z.string()),
-      projects: z.array(z.looseObject({ enabled: z.boolean() })),
-    }),
-  ),
-});
-
-/** A usual rule of thumb: four characters to a token. */
-const tokens = (text: string) => Math.round(text.length / 4);
-const sameAddress = (left: string, right: string) => URL.canParse(left) && URL.canParse(right) && new URL(left).href === new URL(right).href;
-
 /** What the CLI Manager page shows, and the changes the user makes there. */
 export function servePage(
   bb: BbPluginApi,
   options: {
     apps: ReturnType<typeof createAppStore>;
     approvals: ReturnType<typeof createApprovals>;
+    converter: ReturnType<typeof createConverter>;
     savedTools: (app: App) => Tool[] | null;
     refreshTools: (app: App) => Promise<Tool[]>;
     problemWith: (app: App) => string | null;
@@ -58,17 +42,14 @@ export function servePage(
     onChange: () => void;
   },
 ) {
-  const { apps, approvals, savedTools } = options;
+  const { apps, approvals, converter, savedTools } = options;
 
-  /** Empty when BB's MCP connections are switched off or can't be read. */
-  const readMcp = () =>
-    bb.sdk.plugins
-      .callRpc({ pluginId: "bb--mcp-gateway", method: "connections.list", input: null, outputSchema: mcpConnections })
-      .then((result) => mcpConnections.parse(result).connections)
-      .catch(() => []);
+  /** Never for a built-in app: somebody went through its tools by hand, and left out the ones that cost something. */
+  const lookupsToAllow = (app: App) =>
+    app.builtIn ? [] : (savedTools(app) ?? []).filter((tool) => isOwnLookup(tool) && !app.lookups.has(tool.name));
 
   async function overview(): Promise<Overview> {
-    const connections = await readMcp();
+    const { mcp, alsoInMcp } = await converter.connections();
     const known = apps.list();
     const path = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
     return {
@@ -83,23 +64,14 @@ export function servePage(
           tools: tools && { total: tools.length, free: tools.filter((tool) => !reasonToAsk(tool, app.lookups)).length },
           loadTokens: tools && tokens(JSON.stringify(tools.map(({ hints: _hints, ...tool }) => tool))),
           problem: options.problemWith(app),
+          login: app.through ? ("bb" as const) : ("own" as const),
+          lookupsToAllow: lookupsToAllow(app).length,
           builtIn: app.builtIn,
-          alsoInMcp: connections.some(
-            ({ url, enabled, projects }) => sameAddress(url, app.url) && (enabled || projects.some((project) => project.enabled)),
-          ),
+          alsoInMcp: alsoInMcp.has(app.id),
           signInUrl: options.signInUrl(app),
         };
       }),
-      mcp: connections
-        .filter(({ url }) => URL.canParse(url) && !known.some((app) => sameAddress(app.url, url)))
-        .map(({ name, url, homeProjectId, headerNames }): McpConnection => {
-          let problem: string | null = null;
-          if (headerNames.length > 0) problem = "It uses a key, which CLI Manager can't store yet.";
-          else if (homeProjectId) problem = "It belongs to one project, and apps here work in every chat.";
-          else if (new URL(url).protocol !== "https:") problem = "Its address doesn't start with https.";
-          return { name, url, host: new URL(url).host, problem };
-        })
-        .sort((a, b) => Number(a.problem !== null) - Number(b.problem !== null)),
+      mcp,
       commands: READY_COMMANDS.filter(({ command }) => path.some((folder) => existsSync(join(folder, command)))),
       requests: approvals
         .recent(20)
@@ -135,15 +107,17 @@ export function servePage(
   /** The new app's id, or null for a change to one that exists. */
   async function make(change: Exclude<Change, { do: "remember-address" }>): Promise<string | null> {
     if (change.do === "add") {
-      const app = { id: freeId(change.name), name: change.name.trim(), url: change.url.trim() };
+      const app = { ...converter.addressFor(change.name, change.url.trim()), name: change.name.trim() };
       const problem = apps.problemWith(app);
       if (problem) throw new Error(problem);
       apps.add(app);
       void options.refreshTools(apps.get(app.id)).catch(() => {}); // works at once if it has no login
       return app.id;
     }
+    if (change.do === "convert") return await converter.convert(change.connection);
     const app = apps.get(change.app);
-    if (change.do === "remove") apps.remove(app.id);
+    if (change.do === "remove" || change.do === "move-back") await converter.remove(app);
+    if (change.do === "allow-lookups") apps.setRules(app.id, lookupsToAllow(app).map(({ name }) => name), true);
     if (change.do === "refresh") await options.refreshTools(app).catch(() => {}); // the page shows what went wrong
     if (change.do === "rule") {
       const found = savedTools(app)?.find((entry) => entry.name === change.tool);
@@ -152,15 +126,6 @@ export function servePage(
       apps.setRules(app.id, [found.name], change.free);
     }
     return null;
-  }
-
-  function freeId(name: string): string {
-    const words = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 28);
-    const base = words.length > 1 ? words : `app-${words || "new"}`;
-    const taken = new Set(apps.list().map(({ id }) => id));
-    let id = base;
-    for (let next = 2; taken.has(id); next += 1) id = `${base}-${next}`;
-    return id;
   }
 
   bb.http.route("POST", "/change", async (context) => {

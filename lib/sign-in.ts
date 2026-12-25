@@ -40,12 +40,15 @@ export function serveSignIn(
     const connection = options.connect(app);
     return await new Promise<string | null>((resolve, reject) => {
       let isSent = false;
+      // BB holds a converted app's login, so there is nothing to sign in to here.
+      const signIn = app.through
+        ? () => connection.listTools()
+        : (onAddress: (address: string) => void) => connection.signIn(ATTEMPT_LIFETIME, onAddress, attempt.signal);
       const onAddress = (address: string) => {
         isSent = true;
         resolve(address);
       };
-      connection
-        .signIn(ATTEMPT_LIFETIME, onAddress, attempt.signal)
+      signIn(onAddress)
         .catch(async (error: unknown) => {
           if (isSent || attempt.signal.aborted) throw error;
           // An app without a login can't sign anyone in, but it may simply work.

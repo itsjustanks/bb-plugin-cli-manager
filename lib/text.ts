@@ -1,5 +1,8 @@
 export const MAX_OUTPUT = 20_000;
 
+/** A usual rule of thumb: four characters to a token. */
+export const tokens = (text: string) => Math.round(text.length / 4);
+
 export const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export const firstSentence = (text: string) => text.replace(/\s+/g, " ").split(/(?<=\.)\s/)[0]!.slice(0, 200);
