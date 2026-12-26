@@ -269,6 +269,27 @@ test("what the user set apart still asks with full access, or doesn't run at all
   expect(await reason(batch("GMAIL_FETCH_EMAILS"), asks, toolNamed(BATCH), fails)).toBe("The app doesn't say what this does");
 });
 
+test("the stricter choice wins, and nothing gets round it", async () => {
+  // the same name in another case
+  expect(await reason(batch(mail), appAt("full", { always: ["GMAIL_SEND_EMAIL"], asks: ["gmail_send_email"] }))).toBe("You chose to be asked about this one");
+  // a tool that can do anything, even if the user let it run freely before
+  const workbench = appAt("full", { always: ["COMPOSIO_REMOTE_WORKBENCH"], off: ["GMAIL_SEND_EMAIL"] });
+  expect(await reason({ code_to_execute: "1" }, workbench, toolNamed("COMPOSIO_REMOTE_WORKBENCH"))).toBe(COULD);
+  expect(await reason(batch("COMPOSIO_REMOTE_WORKBENCH"), workbench)).toBe(COULD);
+  // one action of a tool inside, in an app that asks about everything
+  await expect(decide(batch(["N8N_EXECUTIONS", { action: "delete" }]), appAt("ask", { off: ["N8N_EXECUTIONS:delete"] }))).rejects.toThrow("off");
+  expect(await reason(batch(["N8N_EXECUTIONS", { action: "list" }]), appAt("ask", { off: ["N8N_EXECUTIONS:delete"] }))).toBe(NOT_YET);
+});
+
+test("CLI Manager itself doesn't use a tool that is off or asks", async () => {
+  for (const chosen of [{ off: ["COMPOSIO_GET_TOOL_SCHEMAS"] }, { asks: ["COMPOSIO_GET_TOOL_SCHEMAS"] }]) {
+    const call = answers();
+    expect(await reason(batch("GMAIL_FETCH_EMAILS"), appAt("risky", chosen), toolNamed(BATCH), call)).toBe("The app doesn't say what this does");
+    expect(await createJudge().find(appAt("risky", chosen), composioTools, "GMAIL_FETCH_EMAILS", call)).toBeNull();
+    expect(call).not.toHaveBeenCalled();
+  }
+});
+
 test("a rule for part of a name covers all of it, and one for a single action wins", async () => {
   const slack = (action: string) => zapier("WRITE", { selected_api: "SlackCLIAPI", action });
   const name = "CUSTOM_ZAPIER_ACTIONS_EXECUTE_ZAPIER_WRITE_ACTION";
@@ -315,7 +336,7 @@ test("asking only about risky things goes by the action inside, and by the user'
 test("asking only about risky things goes by the name, the input and what the app says", () => {
   const why = (name: string, description = "Does it.", args = {}, toolkit = "") => riskIn(name, { name, description }, args, toolkit);
   // what must never slip through
-  for (const name of ["ARCHIVE_CONTACT", "deleteRows", "ADD_MEMBERS_TO_PROJECT", "CREATE_USER", "ADD_A_REPOSITORY_COLLABORATOR", "APPLY_A_MIGRATION", "RENEW_DOMAIN", "CREATE_CUSTOMER_SUBSCRIPTION", "MERGE_PULL_REQUEST", "APPROVE_DEPLOYMENT", "CREATE_POST", "REPLY_TO_THREAD", "SEND_DRAFT", "EXECUTE_SQL"])
+  for (const name of ["ARCHIVE_CONTACT", "deleteRows", "ADD_MEMBERS_TO_PROJECT", "CREATE_USER", "ADD_A_REPOSITORY_COLLABORATOR", "APPLY_A_MIGRATION", "RENEW_DOMAIN", "CREATE_CUSTOMER_SUBSCRIPTION", "MERGE_PULL_REQUEST", "APPROVE_DEPLOYMENT", "CREATE_POST", "REPLY_TO_THREAD", "SEND_DRAFT", "EXECUTE_SQL", "UPDATE_PERMISSION", "CREATE_A_WORKFLOW_DISPATCH_EVENT", "RE_RUN_A_WORKFLOW"])
     expect(why(name), name).not.toBeNull();
   expect(why("MUTATE_ASSET_GROUPS", "Create or update asset groups.", {}, "GOOGLEADS")).toBe("May change ads or ad settings");
   expect(why("UPDATE_PRODUCT", "Updates a product.", {}, "STRIPE")).toBe("May spend money or credits");
@@ -343,6 +364,8 @@ test("the card offers to always allow only what it names", async () => {
   expect(await offered({ tools: "unreadable" })).toEqual([]);
   expect(await offered(batch(mail, "COMPOSIO_REMOTE_WORKBENCH"))).toEqual([]);
   expect(await offered(batch("COMPOSIO_REMOTE_WORKBENCH"), appWith([]))).toEqual([]);
+  // nothing is known about these yet, and one of them runs other actions itself
+  expect(await offered(batch("N8N_EXECUTIONS", "GMAIL_CREATE_EMAIL_DRAFT"), appWith([]))).toEqual([]);
   expect(await offered({ code_to_execute: "1" }, appWith(), toolNamed("COMPOSIO_REMOTE_WORKBENCH"))).toEqual([]);
 });
 

@@ -1,17 +1,17 @@
 // The CLI Manager section beside a chat: the connected apps, and a switch for
 // each that turns it off for the agents in that chat.
+import { useState } from "react";
 import {
   experimental_Icon as Icon,
   experimental_InfoList as InfoList,
   experimental_InfoListRow as InfoListRow,
   experimental_InfoSection as InfoSection,
   experimental_ThreadContextCardRow as CardRow,
-  experimental_useRpcMutation as useRpcMutation,
   experimental_useRpcQuery as useRpcQuery,
   useBbNavigate,
 } from "@get-bb/plugin-sdk/app";
 import { advice, Breakdown, numberOf, verdict } from "./page/space";
-import { useChatTokenUse } from "./page/data";
+import { sendChange, useChatTokenUse } from "./page/data";
 import { amount, groupNames } from "./page/token-details";
 import { ReadStatus } from "./page/shared";
 import { Switch } from "@/components/ui/switch";
@@ -24,15 +24,21 @@ export function ThreadApps({ threadId, place }: { threadId: string; place: "card
   const navigate = useBbNavigate();
   const chat = useRpcQuery({ contract: rpcContract, method: "chat", input: { threadId } });
   const apps = useRpcQuery({ contract: rpcContract, method: "apps", input: { threadId } });
-  const { mutate, error } = useRpcMutation({
-    contract: rpcContract,
-    method: "setOn",
-    optimistic: (change, cache) =>
-      cache.update("apps", { threadId: change.threadId }, ({ apps }) => ({
-        apps: apps.map((app) => (app.id === change.app ? { ...app, on: change.on } : app)),
-      })),
-  });
-  const items = apps.data?.apps ?? [];
+  // Shown at once, until the list says the same or the change failed.
+  const [picked, setPicked] = useState<{ app: string; on: boolean } | null>(null);
+  const [failed, setFailed] = useState(false);
+  async function use(app: string, on: boolean) {
+    setPicked({ app, on });
+    setFailed(false);
+    try {
+      await sendChange({ do: "use-in-chat", app, threadId, on });
+      await apps.refetch();
+    } catch {
+      setFailed(true);
+    }
+    setPicked(null);
+  }
+  const items = (apps.data?.apps ?? []).map((app) => (picked?.app === app.id ? { ...app, on: picked.on } : app));
   const issue = chat.data;
   if (apps.data && !items.length && chat.data === null && !chat.error && !apps.error) return null;
 
@@ -43,7 +49,8 @@ export function ThreadApps({ threadId, place }: { threadId: string; place: "card
         <Switch
           checked={app.on}
           aria-label={`Use ${app.name} in this chat`}
-          onCheckedChange={(on) => void mutate({ threadId, app: app.id, on }).catch(() => {})} // `error` shows it
+          disabled={picked !== null}
+          onCheckedChange={(on) => void use(app.id, on)}
         />
       </span>
     );
@@ -101,7 +108,7 @@ export function ThreadApps({ threadId, place }: { threadId: string; place: "card
           </>
         )}
       </div>
-      {error && (
+      {failed && (
         <p role="alert" className="px-2 pt-1 text-xs text-destructive">
           Couldn't change that. Try again.
         </p>

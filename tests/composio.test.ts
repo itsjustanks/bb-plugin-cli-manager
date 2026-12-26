@@ -104,7 +104,7 @@ test("with full access nothing asks, except the one action the user set apart by
   expect(listed).toMatchObject({
     GMAIL_SEND_EMAIL: ["asks", ["app", "free", "asks", "off"]],
     [BATCH]: ["inside", ["inside", "asks", "off"]],
-    COMPOSIO_REMOTE_WORKBENCH: ["asks", ["free", "asks", "off"]],
+    COMPOSIO_REMOTE_WORKBENCH: ["asks", ["asks", "off"]], // it could send mail unseen
   });
   expect((await run(send)).stderr).toContain("Add --why");
   expect(await run(fetchMail)).toMatchObject({ exitCode: 0 });

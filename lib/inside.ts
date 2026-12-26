@@ -58,12 +58,14 @@ export const switchedOff = (name: string) => new Error(`The user switched ${plai
 /** How a call is judged: `ask` lets only what the user allowed by name run, `free` everything they didn't set apart. */
 type Mode = "ask" | "lookups" | "risky" | "free";
 const modeOf = ({ access }: App): Mode => ({ ask: "ask", risky: "risky", full: "free" } as const)[access];
+const isSame = (rule: string, name: string) => name.toLowerCase() === rule.toLowerCase();
 /** Whether a choice covers a name. One for `run:slack` also covers the action `run:slack:send`. */
 const covers = (rules: ReadonlySet<string>, name: string) =>
-  [...rules].some((rule) => name.toLowerCase() === rule.toLowerCase() || name.toLowerCase().startsWith(`${rule.toLowerCase()}:`));
+  [...rules].some((rule) => isSame(rule, name) || name.toLowerCase().startsWith(`${rule.toLowerCase()}:`));
 /** What the user chose for this very name: why it asks, null when it runs freely, or undefined. Throws when it is off. */
 function ownChoice(app: App, name: string): string | null | undefined {
   if (covers(app.blocked, name)) throw switchedOff(name);
+  if ([...app.asks].some((rule) => isSame(rule, name))) return YOUR_CHOICE; // also when written in another case
   if (app.always.has(name)) return null;
   return covers(app.asks, name) ? YOUR_CHOICE : undefined;
 }
@@ -73,6 +75,8 @@ function modeInside(app: App, name: string, around: Mode): Mode {
   if (own !== undefined) return own === null ? "free" : "ask";
   return around === "ask" && app.lookups.has(name) ? "lookups" : around;
 }
+/** Whether a tool could run something unseen, so that it can't run freely while anything inside is set apart. */
+export const canDoAnything = (tool: Tool) => ANYTHING.test(tool.name);
 /** Whether the user set apart an action that runs inside one of the app's tools, so that a call has to be readable. */
 export const setsApart = (app: App, own: Tool[]): boolean => [...app.asks, ...app.blocked].some((name) => !own.some((tool) => tool.name === name));
 
@@ -139,9 +143,10 @@ export function rulesInside(tools: Tool[], name: string, rules: string[]): strin
 /** Why a tool of the app itself asks, going by what is known before a call. Null when it runs freely. Throws when it is off. */
 export function whyAsks(tool: Tool, app: App, apart: boolean, args: Input = {}): string | null {
   const own = ownChoice(app, tool.name);
-  if (own !== undefined) return own;
+  if (own) return own;
+  const isBlind = apart && ANYTHING.test(tool.name); // even if the user let it run freely before that
   const mode = modeOf(app);
-  if (mode === "free") return apart && ANYTHING.test(tool.name) ? COULD_RUN_IT : null;
+  if (own === null || mode === "free") return isBlind ? COULD_RUN_IT : null;
   if (app.lookups.has(tool.name) && !isMarked(tool)) return null;
   return mode === "risky" ? riskIn(tool.name, tool, args) : reasonToAsk(tool, app.lookups);
 }
@@ -191,9 +196,12 @@ export function createJudge(apart: (app: App) => boolean = (app) => app.asks.siz
   /** Asks the app what each action does. Null for one it gives no clear answer about. */
   async function describe(app: App, wrapper: string, names: string[], call: Call): Promise<Map<string, Described | null>> {
     const keyOf = (name: string) => JSON.stringify([app.id, app.url, app.through?.connection ?? null, name]);
+    const describer = wrapper.replace(/MULTI_EXECUTE_TOOL$/, "GET_TOOL_SCHEMAS");
+    // Not even CLI Manager itself uses a tool that the user switched off or wants to be asked about.
+    if (covers(app.blocked, describer) || covers(app.asks, describer)) return new Map(names.map((name) => [name, null]));
     const missing = [...new Set(names)].filter((name) => Date.now() - (known.get(keyOf(name))?.at ?? 0) > HOUR);
     if (missing.length > 0) {
-      const asked = call(wrapper.replace(/MULTI_EXECUTE_TOOL$/, "GET_TOOL_SCHEMAS"), { tool_slugs: missing }).then(({ status, text, value }) => {
+      const asked = call(describer, { tool_slugs: missing }).then(({ status, text, value }) => {
         if (status === "unsent") throw new Error(text);
         if (status !== "ok" || !isObject(value)) return {};
         const data = isObject(value.data) ? value.data : value;
@@ -236,7 +244,7 @@ export function createJudge(apart: (app: App) => boolean = (app) => app.asks.siz
     const mode = modeInside(app, name, place.mode);
     const isWatched = apart(app);
     const verdictOn = (inner: string): Verdict => ({ name: `${name}:${inner}`, reason: judgeInner({ ...place, mode }, inner), ...about });
-    const unreadable: Verdict[] = [{ name, reason: mode !== "free" ? UNREADABLE : isWatched ? COULD_RUN_IT : null, isOpenEnded: true, ...about }];
+    const unreadable: Verdict[] = [{ name, reason: isWatched ? COULD_RUN_IT : mode !== "free" ? UNREADABLE : null, isOpenEnded: true, ...about }];
     const schema = schemaOf(tool);
     if (!isDeclared(args, schema)) return unreadable;
 
@@ -272,8 +280,9 @@ export function createJudge(apart: (app: App) => boolean = (app) => app.asks.siz
     const actions = entries.map((entry) => ({ name: entry.tool_slug, args: entry.arguments ?? {} }));
     if (!actions.every((action): action is { name: string; args: Input } => typeof action.name === "string" && SLUG.test(action.name) && isObject(action.args)))
       return unreadable;
-    const startsRule = (slug: string, rules: ReadonlySet<string>) => [...rules].some((rule) => rule.startsWith(`${slug}:`));
-    const hasRule = (slug: string) => [app.lookups, app.always].some((rules) => rules.has(slug) || startsRule(slug, rules));
+    const startsRule = (slug: string, rules: ReadonlySet<string>) => [...rules].some((rule) => rule.toLowerCase().startsWith(`${slug.toLowerCase()}:`));
+    const hasRule = (slug: string) =>
+      [app.lookups, app.always].some((rules) => rules.has(slug)) || [app.lookups, app.always, app.asks, app.blocked].some((rules) => startsRule(slug, rules));
     // Checked first, so that something the user switched off never depends on what the app answers.
     const chosen = new Map(actions.map((action) => [action.name, ownChoice(app, action.name)]));
     // With full access there is nothing to find out, unless the user set something apart. Then a name has to be one the app knows.
@@ -283,10 +292,12 @@ export function createJudge(apart: (app: App) => boolean = (app) => app.asks.siz
       actions.map(async (action): Promise<Verdict[]> => {
         const found = described.get(action.name);
         if (!found) {
+          // It may run other actions itself, so nothing here can be allowed for good.
           const own = chosen.get(action.name);
           const isKnown = own !== undefined && ![app.asks, app.blocked].some((rules) => startsRule(action.name, rules));
-          if (isKnown || (mode === "free" && !isWatched)) return [{ name: action.name, reason: own ?? null, isOpenEnded: ANYTHING.test(action.name) }];
-          return [{ name: action.name, reason: isWorthReading ? "The app doesn't say what this does" : isLookupName(action.name) ? NOT_YET : riskOf(action.name), isOpenEnded: ANYTHING.test(action.name) }];
+          const isBlind = isWatched && ANYTHING.test(action.name);
+          if (!isBlind && (isKnown || (mode === "free" && !isWatched))) return [{ name: action.name, reason: own ?? null, isOpenEnded: true }];
+          return [{ name: action.name, reason: isWorthReading ? "The app doesn't say what this does" : isLookupName(action.name) ? NOT_YET : riskOf(action.name), isOpenEnded: true }];
         }
         const problem = inputProblem(found.tool, action.args);
         if (problem) throw new Error(`${action.name}: ${problem}`);
@@ -321,8 +332,8 @@ export function createJudge(apart: (app: App) => boolean = (app) => app.asks.siz
   function judge({ app, tool, args, name, mode }: Omit<Place, "within" | "call">, { toolkit }: Described): string | null {
     const action = name.toLowerCase().startsWith(`${toolkit.toLowerCase()}_`) ? name.slice(toolkit.length + 1) : name;
     const own = ownChoice(app, name);
-    if (own !== undefined) return own;
-    if (mode === "free") return ANYTHING.test(name) && apart(app) ? COULD_RUN_IT : null;
+    if (own) return own;
+    if (own === null || mode === "free") return ANYTHING.test(name) && apart(app) ? COULD_RUN_IT : null;
     if (ANYTHING.test(name)) return "Can do anything in any app connected there";
     if (WANTS_ASKING.test(tool.description)) return APP_ASKS;
     if (app.lookups.has(name)) return null;

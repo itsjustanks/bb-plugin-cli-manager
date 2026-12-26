@@ -32,10 +32,10 @@ const REACHES = words("send resend forward publish republish broadcast notify sh
 const SEEN = words("reply post comment message call invitation announcement mail");
 const TIDIES = words("mark modify move archive unarchive star unstar label pin unpin mute unmute read edit update tag untag upload draft");
 /** Giving a person or a key a way in. */
-const GIVES = words("add create set assign enable invite");
+const GIVES = words("add create set assign enable update modify change patch replace");
 const A_WAY_IN = words("member collaborator permission access role acl guest admin token key secret webhook");
 const NEW_USER = /(^|_)(add|create)_(an?_|new_)?users?($|_(to|for|in|on|with)(_|$))/;
-const RUNS_CODE = words("exec execute eval sql shell bash command script query migration");
+const RUNS_CODE = words("exec execute eval sql shell bash command script query migration dispatch rerun");
 
 /** What an app writes about something that reaches others, or can't be taken back. */
 const REACHES_IN_TEXT =
@@ -75,7 +75,7 @@ export function riskInName(name: string): string | null {
   if (inName(parts, SEEN) && !isDraft && !inName(parts, TIDIES)) return "May contact people or go live";
   if ((inName(parts, GIVES) && inName(parts, A_WAY_IN)) || NEW_USER.test(parts.join("_"))) return "May give someone access";
   if (inName(parts, SPENDS)) return "May spend money or credits";
-  if (inName(parts, RUNS_CODE)) return "Can run any command or query";
+  if (inName(parts, RUNS_CODE) || /(^|_)re_run(_|$)/.test(parts.join("_"))) return "May run code or commands";
   return null;
 }
 

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { cliCommand, defineCli, experimental_PluginRpcRefusal as RpcRefusal, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
+import { cliCommand, defineCli, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { createKeyStore, headerValue, KEY_VARIABLE, keyProblem } from "./app-key";
 import { ACCESS, createAppStore, MANAGER_ID, newApp, type Access, type App, type AppAddress, type BuiltInApp } from "./app-store";
 import { askBbForPass, createBbMcp, type AskForPass } from "./bb-mcp";
@@ -217,12 +217,6 @@ export function createPlugin(
           signInUrl: signInLink(bbAddress(), { app: app.id }, threadId),
         })),
       }),
-      setOn({ threadId, app: id, on }) {
-        if (!apps.list().some((app) => app.id === id)) throw new RpcRefusal({ code: "not_found", message: `There is no app "${id}".` });
-        apps.setOn(id, threadId, on);
-        showChanges();
-        return null;
-      },
     });
     for (const method of ["tokenUse", "chatTokenUse"] as const) {
       bb.rpc.experimental_whileWatched(method, (read, watching) => {
@@ -353,6 +347,10 @@ export function createPlugin(
       return { matches, total, missed: checked.flatMap(({ app, error }) => (error ? [`Not searched: ${app.name}. ${error}`] : [])) };
     }
 
+    /** The same app as the user has it now, or undefined when it was removed or replaced. */
+    const asItIsNow = (app: App) => apps.list().find(({ id, url, since }) => id === app.id && url === app.url && since === app.since);
+    const GONE = ({ name }: App) => `${name} was disconnected or changed while the card was open.`;
+
     /** For "Always allow" on a card, which names exactly these. */
     const allowAlways = (app: App, names: string[]) => {
       apps.setRules(app.id, names, "always");
@@ -364,9 +362,10 @@ export function createPlugin(
      * for a day, and by then the app may be gone or the tool may do something else.
      * What an app says about its tools counts for an hour.
      */
-    async function changedSince(app: App, tool: Tool, args: Record<string, unknown>, shown: Pick<Decision, "basis">): Promise<string | null> {
-      const now = apps.list().find(({ id }) => id === app.id);
-      if (!now || now.url !== app.url || now.since !== app.since) return `${app.name} was disconnected or changed while the card was open.`;
+    async function changedSince(app: App, tool: Tool, args: Record<string, unknown>, shown: Pick<Decision, "basis">, threadId: string): Promise<string | null> {
+      const now = asItIsNow(app);
+      if (!now) return GONE(app);
+      if (!apps.isOn(app.id, threadId)) return `The user switched ${app.name} off in this thread.`;
       try {
         const saved = savedTools(app);
         const tools = saved && Date.now() - saved.fetchedAt < HOUR ? saved.tools : await refreshTools(app);
@@ -580,7 +579,7 @@ export function createPlugin(
                   always: toAllow.map(plainName).join(", "),
                 },
                 async (always) => {
-                  const problem = await changedSince(app, tool, args, { basis });
+                  const problem = await changedSince(app, tool, args, { basis }, asked.threadId);
                   if (problem) return { status: "unsent", text: problem };
                   if (always) allowAlways(app, toAllow);
                   return await connection.call(tool.name, args, CALL_TIMEOUT);
@@ -754,10 +753,8 @@ export function createPlugin(
               const ids = chosen.map(({ id }) => id);
               const names = chosen.map(({ name }) => name).join(" and ");
               const apply = () => {
-                for (const { id, name, since, url } of chosen) {
-                  const now = apps.get(id);
-                  if (now.since !== since || now.url !== url) throw new Error(`${name} changed while the card was open. Ask again.`);
-                }
+                const gone = chosen.find((app) => !asItIsNow(app));
+                if (gone) throw new Error(GONE(gone));
                 apps.setAccess(ids, level);
                 showChanges();
                 return `${names}: ${ACCESS_SAID[level]}. What the user chose for single tools stays.`;
@@ -823,6 +820,10 @@ export function createPlugin(
                   description: "Only agree to tools that look things up. You can undo it later.",
                 },
                 () => {
+                  const now = asItIsNow(app);
+                  if (!now) throw new Error(GONE(app));
+                  const off = names.find((name) => now.blocked.has(name));
+                  if (off) throw switchedOff(off); // while the card was open
                   apps.setRules(app.id, names, "free");
                   showChanges();
                   return `These now run freely in ${app.name}: ${names.join(", ")}`;

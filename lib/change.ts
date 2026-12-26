@@ -11,7 +11,7 @@ const key = z.union([
 export type NewKey = z.infer<typeof key>;
 
 /**
- * What the user can change on the CLI Manager page. These go through a route that
+ * What the user can change on the CLI Manager page and beside a chat. These go through a route that
  * only answers the user's own screen, since each one gives agents more or takes
  * something away. An agent uses the `bb cli-manager` command, which asks the user.
  */
@@ -25,6 +25,8 @@ export const changeSchema = z.discriminatedUnion("do", [
   z.object({ do: z.literal("refresh"), app: z.string() }).strict(),
   // For one tool, or one action inside a tool. One of the choices that `tools` lists for it.
   z.object({ do: z.literal("rule"), app: z.string(), tool: z.string(), choice: z.enum(["app", "free", "inside", "asks", "off"]) }).strict(),
+  // Turns an app on or off for the agents in one chat.
+  z.object({ do: z.literal("use-in-chat"), app: z.string(), threadId: z.string(), on: z.boolean() }).strict(),
   // What asks the user in this app. Their choices for single tools stay.
   z.object({ do: z.literal("access"), app: z.string(), access: z.enum(["ask", "risky", "full"]) }).strict(),
   // Lets every tool run freely that the app itself says only looks things up.

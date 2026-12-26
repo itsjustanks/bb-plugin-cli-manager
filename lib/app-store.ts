@@ -101,7 +101,8 @@ export function createAppStore(directory: string, builtIn: BuiltInApp[]) {
   function withRule(saved: Saved, id: string, tool: string, rule: OwnRule | null): Saved {
     const rules: Record<string, boolean> = without(saved.rules[id], tool);
     const choices: Saved["choices"][string] = without(saved.choices[id], tool);
-    if (rule === "free" || rule === "asks") rules[tool] = rule === "free";
+    // An older version doesn't know `off`, so there it asks.
+    if (rule === "free" || rule === "asks" || rule === "off") rules[tool] = rule === "free";
     if (rule === "always" || rule === "off") choices[tool] = rule;
     return { ...saved, rules: { ...saved.rules, [id]: rules }, choices: { ...saved.choices, [id]: choices } };
   }

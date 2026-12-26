@@ -58,7 +58,7 @@ export function createCode(options: {
   find: (words: string, app: string | undefined, threadId: string | undefined) => Promise<unknown>;
   session: (app: App, signal: AbortSignal) => Session;
   /** Why something the user approved must not be sent any more, or null. */
-  changedSince: (app: App, tool: Tool, args: Record<string, unknown>, shown: Pick<Decision, "basis">) => Promise<string | null>;
+  changedSince: (app: App, tool: Tool, args: Record<string, unknown>, shown: Pick<Decision, "basis">, threadId: string) => Promise<string | null>;
   /** Lets these run without asking from now on, because the user said so on the card. */
   allowAlways: (app: App, names: string[]) => void;
   needsUser: (threadId: string | undefined, why: string | undefined, what: string) => { threadId: string; why: string };
@@ -250,7 +250,7 @@ export function createCode(options: {
         async (always) => {
           Object.assign(run, { state: "running" });
           since = Date.now();
-          outcomes = await act(app, actions, always ? toAllow : []);
+          outcomes = await act(app, actions, always ? toAllow : [], asked.threadId);
           return sumUp(actions, outcomes);
         },
       );
@@ -262,10 +262,10 @@ export function createCode(options: {
     }
 
     /** Sends what the user approved, in order. */
-    async function act(app: App, actions: Wanted[], toAllow: string[]): Promise<CallOutcome[]> {
+    async function act(app: App, actions: Wanted[], toAllow: string[], threadId: string): Promise<CallOutcome[]> {
       // Checked before the first one is sent, so a change stops all of them.
       for (const { tool, args, decision } of actions) {
-        const problem = await options.changedSince(app, tool, args, decision);
+        const problem = await options.changedSince(app, tool, args, decision, threadId);
         if (problem) return actions.map(() => ({ status: "unsent", text: problem }));
       }
       if (toAllow.length > 0) options.allowAlways(app, toAllow);

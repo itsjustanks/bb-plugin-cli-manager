@@ -171,13 +171,13 @@ name says nothing about what a call does, so CLI Manager reads the action inside
 - **Ask only about risky things**: goes by the action's name, its input and its description.
 - **Full access**: everything runs. If you set one action to ask or off, such as
   `GMAIL_SEND_EMAIL`, calls are read for that one. Tools that could run it unseen, such as
-  a shell or a proxy, then ask too.
+  a shell or a proxy, then ask too, and the card says why.
 - **Several actions in one call** run at once only if every one of them may.
 - You can set a single action by name, under the app's tools on the page.
 
 These are rules about words, not a promise from the app. We ran them over Composio's
 public lists. Of 14,958 actions from 82 apps, 6,266 count as lookups. Of 6,359 actions
-from 29 common apps, about 1,840 count as risky. If an app describes an action wrongly,
+from 29 common apps, about 1,890 count as risky. If an app describes an action wrongly,
 the rule can be wrong too. For anything that must never run without you, set that tool
 to **Asks you** or **Off**.
 
@@ -193,8 +193,9 @@ MCP connections, can be used from there without this card.
 
 Each chat has a CLI Manager section under BB's MCP connections, and in the Info
 tab. It lists the apps, offers a sign-in when one is needed, and has a switch
-that turns an app off in that chat. The switch keeps an agent on track. It is
-not a lock like the approval card.
+that turns an app off in that chat. Only you can turn it back on. The switch keeps an
+agent on track, but one that sets out to could still use the app as another chat. To
+keep a tool from every agent, set it to **Off** on the page.
 
 ## Limits
 

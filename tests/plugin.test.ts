@@ -52,6 +52,8 @@ async function setup() {
       await vi.waitFor(() => expect(cards()).toHaveLength(1), { timeout: 10_000 });
       return cards()[0]!;
     },
+    change: (body: object, headers: Record<string, string> = BROWSER) =>
+      harness.behavior.fetchHttp("POST", "/change", { headers, body: JSON.stringify(body) } as never) as Promise<Response>,
     askForCode: (requestId: unknown, headers: Record<string, string> = BROWSER, caller?: object) =>
       harness.behavior.fetchHttp("POST", "/approval-code", {
         headers,
@@ -342,6 +344,19 @@ test("only the user gives an app more access, while making it stricter needs no 
   expect(world.cards()).toHaveLength(0);
 });
 
+test("a tool the user switched off while the card to allow it was open stays off", async () => {
+  const world = await setup();
+  const asked = world.cli("allow", "searchatlas", "se_study_keyword", "--why", "Only reads.");
+  await world.card();
+  expect((await world.change({ do: "rule", app: "searchatlas", tool: "se_study_keyword", choice: "off" })).status).toBe(200);
+  await approve(world);
+  expect((await asked).stderr).toContain("The user switched se_study_keyword off");
+  expect((await world.run("se_study_keyword")).stderr).toContain("The user switched se_study_keyword off");
+  // and for a version from before "off" existed, it asks
+  const saved = JSON.parse(readFileSync(join(world.directory, "apps.json"), "utf8")) as { rules: object };
+  expect(saved.rules).toMatchObject({ searchatlas: { se_study_keyword: false } });
+});
+
 test.each(["ppc_get_keyword_bid", "se_get_links"])("%s can't be freed, because the app marks it", async (tool) => {
   const world = await setup();
   const result = await world.cli("allow", "searchatlas", tool, "--why", "x");
@@ -393,7 +408,7 @@ test("the section shows an app's tools once it has been reached", async () => {
 
 test("an app switched off in one chat can't be used there, but still works in others", async () => {
   const world = await setup();
-  const flip = (on: boolean) => world.harness.behavior.callRpc("setOn", { threadId: "thr_1", app: "searchatlas", on });
+  const flip = (on: boolean, headers: Record<string, string> = BROWSER) => world.change({ do: "use-in-chat", threadId: "thr_1", app: "searchatlas", on }, headers);
   await flip(false);
   for (const args of [["run", "searchatlas", "get_balance"], ["show", "searchatlas", "get_balance"], ["find", "balance", "--app", "searchatlas"]])
     expect(await world.cli(...args)).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("switched Search Atlas off in this thread") });
@@ -404,7 +419,17 @@ test("an app switched off in one chat can't be used there, but still works in ot
   expect(await appsIn(world, "thr_2")).toMatchObject([{ on: true }]);
   expect(await world.harness.behavior.runCli(["run", "searchatlas", "get_balance"], { threadId: "thr_2" } as never)).toMatchObject({ exitCode: 0 });
 
+  // only the user can switch it back on
+  expect((await flip(true, { ...BROWSER, "x-bb-cli": "1" })).status).toBe(403);
+  expect(await world.run("get_balance")).toMatchObject({ exitCode: 1 });
   await flip(true);
   expect(await world.run("get_balance")).toMatchObject({ exitCode: 0 });
-  await expect(world.harness.behavior.callRpc("setOn", { threadId: "thr_1", app: "nope", on: true })).rejects.toThrow('no app "nope"');
+
+  // and a card that was already open doesn't get round it
+  const asked = world.run("ppc_set_remote_status", {}, WHY);
+  await world.card();
+  await flip(false);
+  await approve(world);
+  expect((await asked).stderr).toContain("switched Search Atlas off in this thread");
+  expect(world.calls().some(({ name }) => name === "ppc_set_remote_status")).toBe(false);
 });

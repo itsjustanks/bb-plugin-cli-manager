@@ -10,7 +10,7 @@ import type { Overview, PageTool, ToolDetail } from "./contract";
 import { APPROVED_ONLY, DIRECTORY } from "./directory";
 import { isFromUser } from "./from-user";
 import { isOwnLookup, type Tool } from "./gate";
-import { canBeFree, freeRule, insideOf, isInside, isWrapper, ruleOf, rulesInside, setsApart, whyAsks } from "./inside";
+import { canBeFree, canDoAnything, freeRule, insideOf, isInside, isWrapper, ruleOf, rulesInside, setsApart, whyAsks } from "./inside";
 import { firstSentence, messageOf, tokens } from "./text";
 
 /** Good commands that apps ship themselves. Agents use these directly, so they skip CLI Manager and its card. */
@@ -145,8 +145,8 @@ export function servePage(
   const choiceInside = (app: App, name: string) => (app.blocked.has(name) ? "off" : app.asks.has(name) ? "asks" : "free");
 
   function choicesFor(tool: Tool, app: App, apart: boolean): PageTool["choices"] {
-    if (!isWrapper(tool)) return ["free", "asks", "off"];
     // While something inside is set apart, no tool that could run it runs freely as a whole.
+    if (!isWrapper(tool)) return apart && canDoAnything(tool) ? ["asks", "off"] : ["free", "asks", "off"];
     const goesByAction = { ask: canBeFree(tool), risky: true, full: apart }[app.access] || ruleOf(tool, app, apart) === "inside";
     return [...(apart ? [] : (["free"] as const)), ...(goesByAction ? (["inside"] as const) : []), "asks", "off"];
   }
@@ -235,6 +235,7 @@ export function servePage(
     if (change.do === "remove" || change.do === "move-back") await converter.remove(app);
     if (change.do === "allow-lookups") apps.setRules(app.id, lookupsToAllow(app).map(({ name }) => name), "free");
     if (change.do === "refresh") await options.refreshTools(app).catch(() => {}); // the page shows what went wrong
+    if (change.do === "use-in-chat") apps.setOn(app.id, change.threadId, change.on);
     if (change.do === "access") apps.setAccess([app.id], change.access);
     if (change.do === "rule") await choose(app, change.tool, change.choice);
     return null;

@@ -257,7 +257,6 @@ export type ToolDetail = z.infer<typeof toolDetail>;
  */
 export const rpcContract = {
   apps: { input: z.object({ threadId: z.string() }).strict(), output: z.object({ apps: z.array(threadApp) }) },
-  setOn: { input: z.object({ threadId: z.string(), app: z.string(), on: z.boolean() }).strict(), output: z.null() },
   overview: { input: z.null(), output: overview },
   /** How many requests wait for the user. Every BB screen reads it, so it stays small. */
   waiting: { input: z.null(), output: z.number() },

@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { fireEvent } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import type { ChatHealth, ThreadApp } from "../lib/contract";
+
+afterEach(() => vi.unstubAllGlobals());
 
 const atlas: ThreadApp = {
   id: "searchatlas",
@@ -21,6 +23,12 @@ async function show(
   issue: ChatHealth | null = null,
 ) {
   let current = app;
+  vi.stubGlobal("fetch", async (_url: string, { body }: { body: string }) => {
+    const change = JSON.parse(body) as { on: boolean };
+    setOn(change);
+    current = { ...current, on: change.on };
+    return Response.json({ id: null });
+  });
   const plugin = await loadPluginApp(() => import("../app"));
   const slot = renderSlot(
     (place === "card" ? plugin.threadContextItems[0]!.card! : plugin.threadInfoSections[0]!) as never,
@@ -29,11 +37,6 @@ async function show(
       rpc: {
         chat: () => issue,
         apps: () => ({ apps: [current] }),
-        setOn: (change: { on: boolean }) => {
-          const result = setOn(change);
-          current = { ...current, on: change.on };
-          return result;
-        },
       },
     } as never,
   );
@@ -47,7 +50,7 @@ test.each(["card", "info"] as const)("the %s section shows each app and switches
   const toggle = slot.getByRole("switch", { name: "Use Search Atlas in this chat" });
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   fireEvent.click(toggle);
-  await vi.waitFor(() => expect(setOn).toHaveBeenCalledWith({ threadId: "thr_1", app: "searchatlas", on: false }));
+  await vi.waitFor(() => expect(setOn).toHaveBeenCalledWith({ do: "use-in-chat", threadId: "thr_1", app: "searchatlas", on: false }));
   await vi.waitFor(() => expect(slot.getByRole("switch").getAttribute("aria-checked")).toBe("false"));
   expect(slot.queryByText("785 tools")).toBeNull();
   slot.lifecycle.unmount();
