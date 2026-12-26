@@ -9,27 +9,30 @@ const send = { tool_slug: "GMAIL_SEND_EMAIL", arguments: { recipient_email: "ana
 const fetchMail = { tool_slug: "GMAIL_FETCH_EMAILS", arguments: { query: "is:unread" } };
 const input = (...tools: object[]) => JSON.stringify({ tools, sync_response_to_workbench: false });
 
+async function connected() {
+  const world = await setup([COMPOSIO]);
+  return { ...world, sent: () => world.calls("composio").filter(({ name }) => name === BATCH) };
+}
+
 /** Composio, connected, with its lookups allowed on the page. */
 async function ready() {
-  const world = await setup([COMPOSIO]);
+  const world = await connected();
   await world.cli("list");
   expect(await world.change({ do: "allow-lookups", app: "composio" })).toBe(200);
-  const sent = () => world.calls("composio").filter(({ name }) => name === BATCH);
-  return { ...world, sent, run: (tools: string, ...more: string[]) => world.cli("run", "composio", BATCH, "--args", tools, ...more) };
+  return { ...world, run: (tools: string, ...more: string[]) => world.cli("run", "composio", BATCH, "--args", tools, ...more) };
 }
 
 test("one click on the page allows the lookups, and nothing else", async () => {
-  const world = await setup([COMPOSIO]);
+  const world = await connected();
   await world.cli("list");
   const shown = async () => (await world.overview()).apps.find(({ id }) => id === "composio");
   expect(await shown()).toMatchObject({ tools: { total: 6, free: 0, inside: 0 }, lookupsToAllow: 2, insideToAllow: 2 });
   await world.change({ do: "allow-lookups", app: "composio" });
   expect(await shown()).toMatchObject({ tools: { free: 2, inside: 2 }, lookupsToAllow: 0, insideToAllow: 0 });
   const rules = Object.fromEntries((await world.tools("composio")).map(({ name, rule }) => [name, rule]));
-  expect(rules).toMatchObject({ COMPOSIO_SEARCH_TOOLS: "free", [BATCH]: "inside", COMPOSIO_MANAGE_CONNECTIONS: "inside", COMPOSIO_REMOTE_WORKBENCH: "locked", COMPOSIO_PROXY_EXECUTE: "locked" });
+  expect(rules).toMatchObject({ COMPOSIO_SEARCH_TOOLS: "free", [BATCH]: "inside", COMPOSIO_MANAGE_CONNECTIONS: "inside", COMPOSIO_REMOTE_WORKBENCH: "asks", COMPOSIO_PROXY_EXECUTE: "asks" });
   expect((await world.cli("list")).stdout).toContain("6 tools: 2 run freely, 2 go by the action inside, 2 ask the user first");
   expect((await world.cli("find", "parallel", "--app", "composio")).stdout).toContain("[lookups inside run freely]");
-  expect(await world.change({ do: "rule", app: "composio", tool: "COMPOSIO_REMOTE_WORKBENCH", free: true })).toBe(422);
 });
 
 test("a lookup inside runs at once, and sending shows a card with the real action", async () => {
@@ -67,7 +70,7 @@ test("a script runs lookups inside at once, and asks once for the rest", async (
 test("the user can allow one action inside, and take it back on the page", async () => {
   const world = await ready();
   expect((await world.cli("show", "composio", "GMAIL_CREATE_EMAIL_DRAFT")).stdout).toContain("Asks the user first: May contact people");
-  expect((await world.cli("allow", "composio", "COMPOSIO_REMOTE_WORKBENCH", ...why)).stderr).toContain("always ask");
+  expect((await world.cli("allow", "composio", "COMPOSIO_REMOTE_WORKBENCH", ...why)).stderr).toContain("marks these as changing something");
   const asked = world.cli("allow", "composio", "GMAIL_CREATE_EMAIL_DRAFT", ...why);
   expect((await world.card()).payload.input).toBe("GMAIL_CREATE_EMAIL_DRAFT\n  Creates a Gmail email draft.");
   await world.approve();
@@ -76,14 +79,77 @@ test("the user can allow one action inside, and take it back on the page", async
   const draft = input({ tool_slug: "GMAIL_CREATE_EMAIL_DRAFT", arguments: { body: "Hi" } });
   expect(await world.run(draft)).toMatchObject({ exitCode: 0 });
   expect((await world.tools("composio")).find(({ name }) => name === "GMAIL_CREATE_EMAIL_DRAFT")).toMatchObject({ rule: "free" });
-  expect(await world.change({ do: "rule", app: "composio", tool: "GMAIL_CREATE_EMAIL_DRAFT", free: false })).toBe(200);
+  expect(await world.change({ do: "rule", app: "composio", tool: "GMAIL_CREATE_EMAIL_DRAFT", choice: "asks" })).toBe(200);
   expect((await world.run(draft)).stderr).toContain("Add --why");
-  // a name nobody has a rule for can't be slipped in on the page
-  expect(await world.change({ do: "rule", app: "composio", tool: "GMAIL_SEND_EMAIL", free: true })).toBe(422);
+  // taking it off the list leaves it to the rest of the app
+  expect(await world.change({ do: "rule", app: "composio", tool: "GMAIL_CREATE_EMAIL_DRAFT", choice: "app" })).toBe(200);
+  expect((await world.tools("composio")).some(({ name }) => name === "GMAIL_CREATE_EMAIL_DRAFT")).toBe(false);
+});
+
+test("with full access nothing asks, except the one action the user set apart by name", async () => {
+  const world = await connected();
+  await world.cli("list");
+  const run = (...tools: object[]) => world.cli("run", "composio", BATCH, "--args", input(...tools));
+  expect(await world.change({ do: "access", app: "composio", access: "full" })).toBe(200);
+  expect((await world.cli("list")).stdout).toContain("6 tools: 6 run freely. The user set it to full access.");
+  expect(await run(send)).toMatchObject({ exitCode: 0 });
+  expect(await world.cli("run", "composio", "COMPOSIO_REMOTE_WORKBENCH")).toMatchObject({ exitCode: 0 });
+  expect(world.calls("composio").some(({ name }) => name === "COMPOSIO_GET_TOOL_SCHEMAS")).toBe(false);
+
+  const choose = (tool: string, choice: string) => world.change({ do: "rule", app: "composio", tool, choice });
+  expect(await choose("GMAIL_SEND_EMAILS", "asks")).toBe(422); // Composio has no such action
+  expect(await choose("GMAIL_SEND_EMAIL", "inside")).toBe(422);
+  expect(await choose("GMAIL_SEND_EMAIL", "asks")).toBe(200);
+  const listed = Object.fromEntries((await world.tools("composio")).map(({ name, rule, choices }) => [name, [rule, choices]]));
+  expect(listed).toMatchObject({
+    GMAIL_SEND_EMAIL: ["asks", ["app", "free", "asks", "off"]],
+    [BATCH]: ["inside", ["inside", "asks", "off"]],
+    COMPOSIO_REMOTE_WORKBENCH: ["asks", ["free", "asks", "off"]],
+  });
+  expect((await run(send)).stderr).toContain("Add --why");
+  expect(await run(fetchMail)).toMatchObject({ exitCode: 0 });
+
+  expect(await choose("GMAIL_SEND_EMAIL", "off")).toBe(200);
+  for (const said of [await run(send), await world.cli("show", "composio", "GMAIL_SEND_EMAIL"), await world.cli("allow", "composio", "GMAIL_SEND_EMAIL", ...why)])
+    expect(said).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("The user switched GMAIL_SEND_EMAIL off") });
+  expect(world.cards()).toHaveLength(0);
+  expect(world.sent()).toHaveLength(2);
+});
+
+test("something switched off while its card was open isn't sent", async () => {
+  const world = await ready();
+  const asked = world.run(input(send), ...why);
+  await world.card();
+  expect(await world.change({ do: "rule", app: "composio", tool: "GMAIL_SEND_EMAIL", choice: "off" })).toBe(200);
+  await world.approve(true);
+  expect((await asked).stderr).toContain("The user switched GMAIL_SEND_EMAIL off");
+  expect(world.sent()).toHaveLength(0);
+  expect((await world.tools("composio")).find(({ name }) => name === "GMAIL_SEND_EMAIL")?.rule).toBe("off");
+});
+
+test.each(["run", "code"] as const)("Always allow on a card from %s runs it, and that action never asks again", async (command) => {
+  const world = await ready();
+  const go = (...more: string[]) => (command === "run" ? world.run(input(send), ...more) : world.code(`return await composio.${BATCH}(${input(send)})`, ...more));
+  const asked = go(...why);
+  expect((await world.card()).payload.always).toBe("GMAIL_SEND_EMAIL");
+  await world.approve(true);
+  expect(await asked).toMatchObject({ exitCode: 0 });
+  expect(await go()).toMatchObject({ exitCode: 0 });
+  expect(world.sent()).toHaveLength(2);
+  expect((await world.run(input({ tool_slug: "GMAIL_CREATE_EMAIL_DRAFT", arguments: {} }))).stderr).toContain("Add --why");
+});
+
+test("a card that can't name everything it would allow doesn't offer it, and an answer can't add it", async () => {
+  const world = await ready();
+  const asked = world.cli("run", "composio", "COMPOSIO_REMOTE_WORKBENCH", ...why);
+  expect((await world.card()).payload.always).toBe("");
+  await world.approve(true);
+  expect(await asked).toMatchObject({ exitCode: 0 });
+  expect((await world.cli("run", "composio", "COMPOSIO_REMOTE_WORKBENCH")).stderr).toContain("Add --why");
 });
 
 test("what the user set to ask stays that way", async () => {
-  const world = await setup([COMPOSIO]);
+  const world = await connected();
   await world.cli("list");
   await world.cli("ask-first", "composio", "COMPOSIO_SEARCH_TOOLS");
   await world.change({ do: "allow-lookups", app: "composio" });

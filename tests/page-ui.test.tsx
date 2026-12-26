@@ -21,7 +21,8 @@ const atlas: PageApp = {
   example: null,
   lookupsToAllow: 0,
   insideToAllow: 0,
-  tools: { total: 785, free: 300, inside: 0 },
+  access: "ask",
+  tools: { total: 785, free: 300, inside: 0, asks: 485, off: 0 },
   loadTokens: 58000,
 };
 const listed = { ...atlas, about: "Search rankings", inBb: false };
@@ -45,7 +46,7 @@ const request: PastRequest = {
   state: "waiting",
   createdAt: 1700000000000,
 };
-const tool: PageTool = { name: "get_reports", rule: "free", summary: "List campaign reports", runsOthers: false };
+const tool: PageTool = { name: "get_reports", rule: "free", summary: "List campaign reports", choices: ["free", "asks", "off"], runsOthers: false };
 const detail = {
   description: "The full description",
   reason: null,
@@ -313,11 +314,62 @@ test("the badge shows how many requests wait, and history links to their chats",
   expect(await badge.findByText("None")).toBeTruthy();
 });
 
-test("a locked tool has no switch and explains why", async () => {
-  const { slot } = await show({}, [{ ...tool, rule: "locked" }]);
-  expect(await slot.findByText("Always asks")).toBeTruthy();
-  expect(slot.getByText(/Locked tools can change something/)).toBeTruthy();
-  expect(slot.queryByRole("switch")).toBeNull();
+test("full access takes a second click, and the others don't", async () => {
+  const { slot, fetch, button } = await show();
+  const level = slot.getByRole("combobox", { name: "What asks you in Atlas" }) as HTMLSelectElement;
+  expect(within(level).getAllByRole("option").map((option) => option.textContent)).toEqual(["Ask about everything", "Ask only about risky things", "Full access"]);
+  fireEvent.change(level, { target: { value: "full" } });
+  expect(slot.getByText(/Agents can send, spend and delete/)).toBeTruthy();
+  fireEvent.click(button("Cancel"));
+  expect(level.value).toBe("ask");
+  expect(fetch).not.toHaveBeenCalled();
+
+  fireEvent.change(level, { target: { value: "full" } });
+  fetch.mockResolvedValueOnce(Response.json({ id: null }));
+  fireEvent.click(button("Yes, full access"));
+  await waitFor(() => expect(slot.queryByRole("button", { name: "Yes, full access" })).toBeNull());
+  fetch.mockResolvedValueOnce(Response.json({ id: null }));
+  fireEvent.change(level, { target: { value: "risky" } });
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  expect(fetch.mock.calls.map((call) => JSON.parse(String(call[1].body)))).toEqual([
+    { do: "access", app: "atlas", access: "full" },
+    { do: "access", app: "atlas", access: "risky" },
+  ]);
+});
+
+test.each<[PageApp["tools"], string]>([
+  [{ total: 12, free: 12, inside: 0, asks: 0, off: 0 }, "all run freely"],
+  [{ total: 12, free: 7, inside: 2, asks: 1, off: 2 }, "7 run freely, 2 depend on the action, 1 asks you, 2 are off"],
+  [{ total: 12, free: 0, inside: 0, asks: 12, off: 0 }, "none run freely, 12 ask you"],
+])("an app says how its tools are set", async (tools, text) => {
+  const { slot } = await show({ apps: [{ ...atlas, tools }] });
+  expect(slot.getByText(`· ${text}`)).toBeTruthy();
+});
+
+test("with full access, the same app in MCP is nothing to warn about", async () => {
+  const { slot } = await show({ apps: [{ ...atlas, access: "full", alsoInMcp: true }] });
+  expect(slot.queryByText(/where nothing asks you first/)).toBeNull();
+});
+
+test("one action inside a tool can be set by its name", async () => {
+  const { slot, fetch, button } = await show({}, [{ ...tool, name: "X_MULTI_EXECUTE_TOOL", rule: "inside", choices: ["free", "inside", "asks", "off"], runsOthers: true }]);
+  expect(within(await slot.findByRole("combobox", { name: "When X_MULTI_EXECUTE_TOOL asks you" })).getAllByRole("option").map((option) => option.textContent)).toEqual([
+    "Runs freely",
+    "Depends on the action",
+    "Asks you",
+    "Off",
+  ]);
+  fireEvent.click(slot.getByText("Set one action inside Atlas"));
+  const name = slot.getByRole("textbox", { name: "Action name" });
+  fireEvent.change(name, { target: { value: " GMAIL_SEND_EMAIL " } });
+  fireEvent.change(slot.getByRole("combobox", { name: "What it does" }), { target: { value: "off" } });
+  fetch.mockResolvedValueOnce(Response.json({ error: "Atlas has no tool or action named that." }, { status: 422 }));
+  fireEvent.click(button("Save"));
+  expect((await slot.findByRole("alert")).textContent).toContain("has no tool or action");
+  fetch.mockResolvedValueOnce(Response.json({ id: null }));
+  fireEvent.click(button("Save"));
+  expect(await slot.findByText(/Saved GMAIL_SEND_EMAIL/)).toBeTruthy();
+  expect(JSON.parse(String(fetch.mock.calls.at(-1)![1].body))).toEqual({ do: "rule", app: "atlas", tool: "GMAIL_SEND_EMAIL", choice: "off" });
 });
 
 test("search and approval filters work beyond the first page of 785 tools", async () => {
@@ -325,7 +377,7 @@ test("search and approval filters work beyond the first page of 785 tools", asyn
   const { slot, button } = await show({}, [
     ...large,
     { ...tool, name: "mail", summary: "Send report", rule: "asks" },
-    { ...tool, name: "mail_delete", summary: "Delete report", rule: "locked" },
+    { ...tool, name: "mail_delete", summary: "Delete report", rule: "off" },
   ]);
   await slot.findByText("Read 0");
   expect(slot.getAllByRole("listitem")).toHaveLength(25);
@@ -336,8 +388,10 @@ test("search and approval filters work beyond the first page of 785 tools", asyn
   fireEvent.click(button("Runs freely"));
   expect(slot.getByText(/No matching tools/)).toBeTruthy();
   fireEvent.click(button("Asks you"));
-  expect(slot.getByText("Mail delete")).toBeTruthy();
   expect(slot.getByText("Mail")).toBeTruthy();
+  expect(slot.queryByText("Mail delete")).toBeNull();
+  fireEvent.click(button("Off"));
+  expect(slot.getByText("Mail delete")).toBeTruthy();
 });
 
 test("detail loads on demand, copies the exact command and keeps the previous rule on a failed change", async () => {
@@ -354,15 +408,15 @@ test("detail loads on demand, copies the exact command and keeps the previous ru
   expect(await slot.findByText("Copied")).toBeTruthy();
   expect(copy).toHaveBeenCalledWith(detail.command);
   fetch.mockRejectedValueOnce(new Error("Offline"));
-  const toggle = slot.getByRole("switch");
-  fireEvent.click(toggle);
+  const rule = slot.getByRole("combobox", { name: `When ${tool.name} asks you` }) as HTMLSelectElement;
+  fireEvent.change(rule, { target: { value: "asks" } });
   expect((await slot.findByRole("alert")).textContent).toContain("Offline");
-  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(rule.value).toBe("free");
   expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({
     do: "rule",
     app: "atlas",
     tool: tool.name,
-    free: false,
+    choice: "asks",
   });
 });
 

@@ -165,7 +165,7 @@ export function Connections({
       <div className="space-y-1">
         <h2 className="text-base font-semibold">BB connections</h2>
         <p className="text-xs text-muted-foreground">
-          Converting an app keeps your BB login and turns off direct access in every project. Its tools then ask you first.
+          Converting an app keeps your BB login and turns off direct access in every project. It asks you first until you give it more access.
         </p>
       </div>
       <div className="divide-y divide-border rounded-lg border border-border bg-card px-4">

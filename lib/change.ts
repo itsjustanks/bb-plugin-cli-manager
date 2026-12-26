@@ -23,7 +23,10 @@ export const changeSchema = z.discriminatedUnion("do", [
   z.object({ do: z.literal("set-key"), app: z.string(), key }).strict(),
   z.object({ do: z.literal("remove"), app: z.string() }).strict(),
   z.object({ do: z.literal("refresh"), app: z.string() }).strict(),
-  z.object({ do: z.literal("rule"), app: z.string(), tool: z.string(), free: z.boolean() }).strict(),
+  // For one tool, or one action inside a tool. One of the choices that `tools` lists for it.
+  z.object({ do: z.literal("rule"), app: z.string(), tool: z.string(), choice: z.enum(["app", "free", "inside", "asks", "off"]) }).strict(),
+  // What asks the user in this app. Their choices for single tools stay.
+  z.object({ do: z.literal("access"), app: z.string(), access: z.enum(["ask", "risky", "full"]) }).strict(),
   // Lets every tool run freely that the app itself says only looks things up.
   z.object({ do: z.literal("allow-lookups"), app: z.string() }).strict(),
   // Turns one of BB's MCP connections into an app here, and stops chats loading its tools.

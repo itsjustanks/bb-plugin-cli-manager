@@ -56,14 +56,14 @@ export async function setup(added: AppAddress[] = []) {
     cancel: (id: string) => harness.behavior.cancelInteraction(id),
     cli: (...argv: string[]) => harness.behavior.runCli(argv, { threadId: "thr_1" } as never),
     code: (script: string, ...extra: string[]) => harness.behavior.runCli(["code", script, ...extra], { threadId: "thr_1" } as never),
-    async approve() {
+    async approve(always = false) {
       const { id, payload } = await card();
       const response = (await harness.behavior.fetchHttp("POST", "/approval-code", {
         headers: BROWSER,
         body: JSON.stringify({ requestId: payload.requestId }),
       } as never)) as Response;
       const { code } = (await response.json()) as { code: string };
-      harness.behavior.submitInteraction(id, { decision: "approve", code });
+      harness.behavior.submitInteraction(id, { decision: "approve", code, ...(always ? { always } : {}) });
     },
   };
 }

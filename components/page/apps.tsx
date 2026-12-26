@@ -3,6 +3,7 @@ import { experimental_usePluginId, useBbNavigate } from "@get-bb/plugin-sdk/app"
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import type { PageApp } from "@/lib/contract";
+import { AccessControl } from "./access";
 import { AppForm } from "./app-form";
 import { SignIn, useChange } from "./shared";
 import { numberOf, fmt } from "./space";
@@ -113,6 +114,18 @@ function Example({ app, prompt, added }: { app: PageApp; prompt: string; added: 
   );
 }
 
+/** "785 run freely, 3 ask you", or "all run freely". */
+function toolCounts({ total, free, inside, asks, off }: NonNullable<PageApp["tools"]>): string {
+  if (free === total) return "all run freely";
+  const some = (count: number, one: string, more: string) => (count > 0 ? [`${fmt(count)} ${count === 1 ? one : more}`] : []);
+  return [
+    ...(free > 0 ? some(free, "runs freely", "run freely") : ["none run freely"]),
+    ...some(inside, "depends on the action", "depend on the action"),
+    ...some(asks, "asks you", "ask you"),
+    ...some(off, "is off", "are off"),
+  ].join(", ");
+}
+
 export function AppRow({
   app,
   added,
@@ -197,8 +210,7 @@ export function AppRow({
             <p>
               {numberOf(tools.total, "tool")}{" "}
               <span className="text-muted-foreground">
-                · {fmt(tools.free)} {tools.free === 1 ? "runs" : "run"} freely
-                {tools.inside > 0 && `, ${fmt(tools.inside)} for lookups only`}
+                · {toolCounts(tools)}
               </span>
             </p>
           ) : (
@@ -354,7 +366,8 @@ export function AppRow({
         </div>
       )}
       {change.error}
-      {app.alsoInMcp && (
+      {tools && <AccessControl app={app} />}
+      {app.alsoInMcp && app.access !== "full" && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Icon name="AlertTriangle" aria-hidden className="size-4 text-[var(--warning)]" />
           <p className="flex-auto basis-52">

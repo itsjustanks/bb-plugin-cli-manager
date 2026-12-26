@@ -117,7 +117,7 @@ export function Home({ data }: { data: Overview }) {
           <header className="space-y-2">
             <h1 className="text-2xl font-semibold tracking-tight">Connect your first app</h1>
             <p className="leading-relaxed text-muted-foreground">
-              Your agents can look things up in your apps and will ask before they change anything.
+              Your agents can then use it in any chat. A new app asks you first, and you can change that per app.
             </p>
           </header>
         ) : (
@@ -133,7 +133,7 @@ export function Home({ data }: { data: Overview }) {
                 {adding ? "Cancel" : "Add app"}
               </Button>
             </div>
-            <p className="text-sm text-muted-foreground">Your agents ask first unless a tool is set to run freely.</p>
+            <p className="text-sm text-muted-foreground">Pick what asks you first in each app.</p>
           </>
         )}
         {(first || adding) && <Picker data={data} onAdded={onAdded} review={review} />}
@@ -223,8 +223,9 @@ export function Home({ data }: { data: Overview }) {
           <section className="space-y-1">
             <h3 className="font-medium text-foreground">Approvals</h3>
             <p>
-              New tools ask first. An approval card in the chat lets you allow a single request. To let a tool run freely in
-              every chat, turn on its switch under View tools. Tools the app marks as making changes always ask.
+              For each app you pick what asks you: everything, only risky things, or nothing. View tools lets you set a
+              single tool to run freely, ask you, or be off. A card in the chat lets you approve one request, or always
+              allow it.
             </p>
           </section>
         </div>

@@ -31,6 +31,8 @@ export interface CardPayload {
   input: string;
   /** What the app says the tool does. */
   description: string;
+  /** What "Always allow" would let run without asking from now on. Empty when the card doesn't offer that. */
+  always: string;
 }
 export type CardText = Omit<CardPayload, "requestId">;
 
@@ -54,6 +56,9 @@ export interface ApprovalRequest extends Call {
   state: "waiting" | "running" | "done" | "failed" | "not-run" | "unknown";
   text: string;
 }
+
+/** Runs what was approved. `always`: the user also wants it to run without asking from now on. */
+type Execute = (always: boolean) => Promise<CallOutcome>;
 
 interface OpenRequest {
   request: ApprovalRequest;
@@ -93,6 +98,7 @@ export function createApprovals(
     else if (Date.now() - request.createdAt > 30 * DAY) rmSync(fileOf(request.id), { force: true });
   }
 
+  const wantsAlways = (value: unknown) => (value as { always?: unknown } | null)?.always === true;
   function holdsCode(entry: OpenRequest, value: unknown): boolean {
     const given = (value as { decision?: unknown; code?: unknown } | null) ?? {};
     if (given.decision !== "approve" || typeof given.code !== "string" || !entry.code) return false;
@@ -101,7 +107,7 @@ export function createApprovals(
     return entry.code.expiresAt > Date.now() && expected.length === actual.length && timingSafeEqual(expected, actual);
   }
 
-  async function askThenRun(entry: OpenRequest, card: CardText, execute: () => Promise<CallOutcome>) {
+  async function askThenRun(entry: OpenRequest, card: CardText, execute: Execute) {
     const { request } = entry;
     const { id: requestId, threadId, tool, appName } = request;
     const shown = Object.fromEntries(Object.entries(card).map(([key, text]) => [key, showHidden(text)])) as CardText;
@@ -114,7 +120,7 @@ export function createApprovals(
         timeoutMs: DAY,
         presentation: { label: { pending: "Waiting for your OK", completed: "Request answered" } },
         describeSubmission: (value) => ({
-          title: `${holdsCode(entry, value) ? "Approved" : "Not approved"}: ${tool}`.slice(0, 80),
+          title: `${!holdsCode(entry, value) ? "Not approved" : card.always && wantsAlways(value) ? "Always allowed" : "Approved"}: ${tool}`.slice(0, 80),
         }),
       },
       { signal },
@@ -137,7 +143,7 @@ export function createApprovals(
     }
 
     update(request, "running", "Approved and running.");
-    const { status, text } = await execute();
+    const { status, text } = await execute(card.always !== "" && wantsAlways(answer.value));
     if (status === "ok") update(request, "done", text);
     else if (status === "error") update(request, "failed", `${appName} answered with an error:\n${text}`);
     else if (status === "unsent") update(request, "not-run", `Approved, but it was never sent, so nothing was run. ${text}`);
@@ -146,7 +152,7 @@ export function createApprovals(
   }
 
   /** Opens a card, or joins the one already open for the same call in this thread. */
-  function ask(call: Call, appName: string, card: CardText, execute: () => Promise<CallOutcome>): OpenRequest {
+  function ask(call: Call, appName: string, card: CardText, execute: Execute): OpenRequest {
     const key = stableJson(call);
     const existing = open.get(key);
     if (existing) return existing;
@@ -181,7 +187,7 @@ export function createApprovals(
   }
 
   /** For a script, which waits as long as it takes and tells the thread itself. */
-  async function askForScript(call: Call & { script: string }, appName: string, card: CardText, execute: () => Promise<CallOutcome>) {
+  async function askForScript(call: Call & { script: string }, appName: string, card: CardText, execute: Execute) {
     const entry = ask(call, appName, card, execute);
     entry.waiting += 1;
     await entry.settled;

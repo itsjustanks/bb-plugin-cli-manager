@@ -23,9 +23,11 @@ script, and only the result goes into the chat.
   chats your Claude and Codex agents spend the most on, and which skills they load
   at every step and never use. Each chat also shows its count under the message box.
   Your messages stay on the machine they are on.
-- **You decide what runs.** Reviewed lookups run at once. Anything else shows you
-  a card first, and runs only if you press **Approve once**. In a new app, every
-  tool asks until you say it can run freely.
+- **You decide what asks you.** For each app, pick **Ask about everything**, **Ask only
+  about risky things** or **Full access**, which works like a normal MCP connection.
+  Set any tool apart: runs freely, asks you, or off. A new app starts by asking.
+- **Cards you can read.** A card shows what will run, with the exact input. Approve it
+  once, or press **Always allow** so it doesn't ask again.
 - **It looks inside Composio and Zapier.** These run hundreds of apps through a few
   tools. CLI Manager reads the action in each call, so reading your email can run at
   once while sending one still asks.
@@ -43,6 +45,8 @@ Search Atlas is built in, with its lookups already reviewed.
 - An app you add by address needs https.
 - Some apps, such as Slack and Figma, only let in clients they have approved, so
   signing in to them from here fails.
+- What counts as risky goes by an app’s own words, so it can be wrong. Set a tool that
+  must never run without you to **Asks you** or **Off**.
 - The card stops mistakes and shortcuts. It can’t stop a program with full access
   to your BB server that sets out to get around it.
 - An app that is also on in BB’s MCP connections can still be used from there

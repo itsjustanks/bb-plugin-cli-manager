@@ -3,16 +3,16 @@
 Apps share their tools with agents through MCP. One app can have hundreds, and a
 chat may load them all before it starts. CLI Manager turns your apps into one
 command, `bb cli-manager`. An agent looks up only the tools it needs, then does the
-job in one short script. Only the script's result goes into the chat. Anything that
-isn't a reviewed lookup asks you first.
+job in one short script. Only the script's result goes into the chat. You decide for
+each app what asks you first: everything, only risky things, or nothing.
 
 As an example, loading all 785 Search Atlas tools takes about 356,000 tokens. The
-guide that replaces them takes about 1,300. The page shows the figures for your own apps.
+guide that replaces them takes about 1,500. The page shows the figures for your own apps.
 
 ## Install
 
 ```sh
-bb plugin install 'git:https://github.com/itsjustanks/bb-plugin-cli-manager.git@>=0.4.0 <1.0.0'
+bb plugin install 'git:https://github.com/itsjustanks/bb-plugin-cli-manager.git@>=0.5.0 <1.0.0'
 ```
 
 Then open **CLI Manager** in BB's sidebar and connect an app. You never type a
@@ -55,7 +55,8 @@ bundled skill explains the rest to agents. The plugin talks to apps through
 - Lookups run at once, four at a time, over one connection.
 - When a script can't go on without you, everything it asks for in one app goes on **one
   card**, with each action and its exact input. **Approve once** runs those and nothing
-  else. A later action asks again. A no ends the script.
+  else, so a later action asks again. **Always allow** also lets the actions it names run
+  freely from then on. A no ends the script.
 - A script may work for 10 minutes, not counting the time it waits for you, and make 500
   calls. A card shows at most 50 actions.
 
@@ -63,8 +64,8 @@ The box holds the script, not the agent. An agent in BB also has a shell of its 
 
 ## CLI Manager or MCP connections?
 
-- **CLI Manager** suits apps with many tools, or ones that can spend money,
-  contact people or change something.
+- **CLI Manager** suits apps with many tools, jobs that take many calls, and apps where
+  you want a say in what runs. With full access, it asks as little as MCP does.
 - **BB's MCP connections** suit apps with a few tools, or ones for a single
   project. Agents use these without a card.
 
@@ -79,8 +80,9 @@ that take 20,000 tokens or more, a tenth of a 200,000-token chat.
 2. It leaves the connection itself on, because that is how CLI Manager reaches it.
 3. It reads the tool list. If that fails, everything goes back as it was.
 
-Every tool asks first until you allow it. If the app says some tools only look
-things up, the page offers to allow those in one go. **Undo conversion** puts the
+Every tool asks first until you let it run freely, or give the app
+[more access](#what-asks-first). If the app says some tools only look things up, the
+page offers to allow those in one go. **Undo conversion** puts the
 old project settings back. Projects made later are switched off too, when their
 first chat starts, so that one chat may still load the tools.
 
@@ -139,31 +141,45 @@ switch off **Token count under the message box** in CLI Manager's settings.
 
 ## What asks first
 
-A tool runs at once only if somebody reviewed it and the app itself doesn't mark
-it as needing confirmation or changing something. Reviewed means it is on a
-built-in list, such as `lib/apps/search-atlas.ts`, or the user agreed to it, on
-the page or through `bb cli-manager allow`. Everything else shows an approval
-card, including tools an app adds later. An agent that adds or removes an app
-asks too.
+You pick one of three for each app, on the page:
+
+| Access | What asks you |
+| --- | --- |
+| **Ask about everything** | Every tool, except the ones you let run freely. A new app starts here. |
+| **Ask only about risky things** | Sending, publishing, deleting, spending, ads, giving someone access, passwords and running code. Lookups, drafts and ordinary edits run freely. |
+| **Full access** | Nothing, like a normal MCP connection. |
+
+Every tool can be set apart from that: **Runs freely**, **Asks you** or **Off**. No
+agent can use a tool that is off, in any chat. Your choice holds whatever the app's
+access is.
+
+Only you can loosen this, on the page or by approving a card. An agent can ask you with
+`bb cli-manager access` or `bb cli-manager allow`. It can make things stricter by itself.
+
+In an app that asks about everything, a lookup you allowed asks again if the app starts
+to mark it as changing something. Search Atlas comes with a reviewed list of lookups,
+in `lib/apps/search-atlas.ts`.
 
 ### Apps that run other apps
 
 Composio, Zapier and similar reach many apps through a few tools. The tool's own
 name says nothing about what a call does, so CLI Manager reads the action inside:
 
-- **A lookup** runs at once, after you have allowed lookups in that app. Its name and
-  the app's own description must both say that it only looks something up.
-- **Everything else asks**: anything that sends, changes, deletes or spends, searches
-  you pay for each time, anything that may show a password or key, and anything
-  unclear. The card names the action inside, such as `GMAIL_SEND_EMAIL`.
-- **Several actions in one call** run at once only if every one is a lookup.
-- **Tools that can do anything**, such as a shell or a proxy, always ask.
-- You can let one action run freely, or make it ask again, under the app's tools on
-  the page.
+- **Ask about everything**: a lookup runs at once, after you have allowed lookups in that
+  app. Its name and the app's own description must both say that it only looks something
+  up. Everything else asks, including searches you pay for each time and anything unclear.
+- **Ask only about risky things**: goes by the action's name, its input and its description.
+- **Full access**: everything runs. If you set one action to ask or off, such as
+  `GMAIL_SEND_EMAIL`, calls are read for that one. Tools that could run it unseen, such as
+  a shell or a proxy, then ask too.
+- **Several actions in one call** run at once only if every one of them may.
+- You can set a single action by name, under the app's tools on the page.
 
-This is a rule about words, not a promise from the app. We ran it over 14,958 actions
-from 82 apps in Composio's public lists: 6,266 count as lookups. If an app describes
-an action wrongly, the rule can be wrong too.
+These are rules about words, not a promise from the app. We ran them over Composio's
+public lists. Of 14,958 actions from 82 apps, 6,266 count as lookups. Of 6,359 actions
+from 29 common apps, about 1,840 count as risky. If an app describes an action wrongly,
+the rule can be wrong too. For anything that must never run without you, set that tool
+to **Asks you** or **Off**.
 
 BB lets an agent answer a card from its shell. So the card also fetches a
 one-time code from a route that refuses the `bb` command, plain scripts and
@@ -196,9 +212,9 @@ not a lock like the approval card.
 - `components/thread-apps.tsx`: the section beside the chat
 - `lib/contract.ts`: what the screens read
 - `lib/from-user.ts`: tells the user's browser from an agent
-- `lib/app-store.ts`, `lib/apps/`: the connected apps and what runs freely in each
-- `lib/gate.ts`: why a tool asks
-- `lib/inside.ts`, `lib/lookup.ts`: reads the action inside a call to an app such as Composio, and tells a lookup from the rest
+- `lib/app-store.ts`, `lib/apps/`: the connected apps, their access and your choices for single tools
+- `lib/gate.ts`, `lib/risk.ts`: why a tool asks, and which ones are risky
+- `lib/inside.ts`, `lib/lookup.ts`: decides about each call, reads the action inside one to an app such as Composio, and tells a lookup from the rest
 - `lib/code.ts`: runs a script, and puts what it wants to do on a card
 - `lib/box.ts`, `box.mjs`: the sealed box
 - `lib/signature.ts`: how a script calls each tool

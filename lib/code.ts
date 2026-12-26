@@ -8,7 +8,7 @@ import type { CallOutcome, Session } from "./connection";
 import { readJson, writePrivate } from "./files";
 import { inputProblem, type Tool } from "./gate";
 import type { Decision } from "./inside";
-import { clip, firstSentence, messageOf } from "./text";
+import { clip, firstSentence, messageOf, plainName } from "./text";
 
 const DAY = 24 * 60 * 60_000;
 const CALL_TIMEOUT = 5 * 60_000;
@@ -43,8 +43,8 @@ const unique = (values: string[]) => [...new Set(values)];
 
 /**
  * Runs agent-written scripts. A script can only ask for tools by name, and each
- * call goes through the same rule as `run`: reviewed lookups run at once, and
- * anything else waits for the user. Actions a script asks for together share one
+ * call goes through the same rule as `run`: what the user lets run freely runs at
+ * once, and anything else waits for them. Actions a script asks for together share one
  * card, which lists every one of them with its exact input.
  */
 export function createCode(options: {
@@ -59,6 +59,8 @@ export function createCode(options: {
   session: (app: App, signal: AbortSignal) => Session;
   /** Why something the user approved must not be sent any more, or null. */
   changedSince: (app: App, tool: Tool, args: Record<string, unknown>, shown: Pick<Decision, "basis">) => Promise<string | null>;
+  /** Lets these run without asking from now on, because the user said so on the card. */
+  allowAlways: (app: App, names: string[]) => void;
   needsUser: (threadId: string | undefined, why: string | undefined, what: string) => { threadId: string; why: string };
   targetOf: (app: App) => string;
   tell: (threadId: string, text: string) => Promise<void>;
@@ -213,6 +215,8 @@ export function createCode(options: {
       const names = unique(actions.map(({ decision }) => decision.action));
       const asked = options.needsUser(threadId, why, names.join(", "));
       const input = cardInput(actions);
+      // Offered only when it covers everything on the card.
+      const toAllow = actions.every(({ decision }) => decision.toAllow.length > 0) ? unique(actions.flatMap(({ decision }) => decision.toAllow)) : [];
       if (actions.length > MAX_ON_CARD || Buffer.byteLength(input) > MAX_INPUT)
         throw new Error(`The script asked for ${actions.length} actions at once. That's too much to show the user in full, so nothing was run. Do fewer at a time.`);
 
@@ -241,11 +245,12 @@ export function createCode(options: {
           action: names.map((name) => (one ? name : `${name} × ${actions.filter(({ decision }) => decision.action === name).length}`)).join(", "),
           input,
           description: one ? clip(one.decision.about, false, 2_000) : describeAll(actions),
+          always: toAllow.map(plainName).join(", "),
         } satisfies CardText,
-        async () => {
+        async (always) => {
           Object.assign(run, { state: "running" });
           since = Date.now();
-          outcomes = await act(app, actions);
+          outcomes = await act(app, actions, always ? toAllow : []);
           return sumUp(actions, outcomes);
         },
       );
@@ -257,12 +262,13 @@ export function createCode(options: {
     }
 
     /** Sends what the user approved, in order. */
-    async function act(app: App, actions: Wanted[]): Promise<CallOutcome[]> {
+    async function act(app: App, actions: Wanted[], toAllow: string[]): Promise<CallOutcome[]> {
       // Checked before the first one is sent, so a change stops all of them.
       for (const { tool, args, decision } of actions) {
         const problem = await options.changedSince(app, tool, args, decision);
         if (problem) return actions.map(() => ({ status: "unsent", text: problem }));
       }
+      if (toAllow.length > 0) options.allowAlways(app, toAllow);
       const outcomes: CallOutcome[] = [];
       for (const { tool, args, decision } of actions) {
         if (outcomes.some(({ status }) => status === "unknown" || status === "unsent")) {

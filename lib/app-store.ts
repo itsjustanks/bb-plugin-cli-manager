@@ -25,23 +25,50 @@ export interface BuiltInApp extends AppAddress {
   example?: string;
 }
 
+/** What asks the user in an app: all but the lookups they allowed, only risky things, or nothing. From strict to loose. */
+export const ACCESS = ["ask", "risky", "full"] as const;
+export type Access = (typeof ACCESS)[number];
+
+/** What the user chose for one tool, or one action inside it. `free` ends when the app marks the tool as changing something; `always` doesn't. */
+export type OwnRule = "free" | "always" | "asks" | "off";
+
 export interface App extends BuiltInApp {
   builtIn: boolean;
-  /** Tools that may run without asking, or actions inside one. Everything else asks. */
+  access: Access;
+  /** Tools that may run without asking, or actions inside one, unless the app marks them. */
   lookups: ReadonlySet<string>;
-  /** What the user set to ask, which no rule can free. */
+  /** What the user set to run freely, whatever the app says about it. */
+  always: ReadonlySet<string>;
+  /** What the user set to ask, whatever the app's access is. */
   asks: ReadonlySet<string>;
+  /** What the user switched off for every agent. */
+  blocked: ReadonlySet<string>;
 }
 
 interface Saved {
   added: AppAddress[];
   /** Per app and tool: true runs freely, false asks. Wins over the built-in list. */
   rules: Record<string, Record<string, boolean>>;
+  /** Per app and tool, apart from `rules` so that an older version doesn't take one for the other. */
+  choices: Record<string, Record<string, "always" | "off">>;
+  /** Per app. One that isn't here asks about everything. */
+  access: Record<string, Access>;
   /** Per app: the threads where the user switched it off. */
   off: Record<string, string[]>;
   /** Built-in apps that have worked. The others are only offered. */
   used: string[];
 }
+
+/** An app nobody has made any choices for. */
+export const newApp = (address: AppAddress): App => ({
+  ...address,
+  builtIn: false,
+  access: "ask",
+  lookups: new Set(),
+  always: new Set(),
+  asks: new Set(),
+  blocked: new Set(),
+});
 
 /** Requests about the manager itself use this in place of an app's id. */
 export const MANAGER_ID = "cli-manager";
@@ -49,10 +76,9 @@ export const MANAGER_ID = "cli-manager";
 /** The connected apps, and which of their tools run freely. Each app has its own private folder. */
 export function createAppStore(directory: string, builtIn: BuiltInApp[]) {
   const file = join(directory, "apps.json");
-  const read = (): Saved => ({ added: [], rules: {}, off: {}, used: [], ...readJson<Partial<Saved>>(file) });
+  const read = (): Saved => ({ added: [], rules: {}, choices: {}, access: {}, off: {}, used: [], ...readJson<Partial<Saved>>(file) });
 
-  function list(): App[] {
-    const { added, rules } = read();
+  function list({ added, rules, choices, access } = read()): App[] {
     const known = [...builtIn, ...added.map((app) => ({ ...app, lookups: new Set<string>() }))];
     return known.map((app) => {
       const lookups = new Set(app.lookups);
@@ -64,8 +90,20 @@ export function createAppStore(directory: string, builtIn: BuiltInApp[]) {
           asks.add(tool);
         }
       }
-      return { ...app, lookups, asks, builtIn: builtIn.some(({ id }) => id === app.id) };
+      const chosen = (choice: "always" | "off") => new Set(Object.entries(choices[app.id] ?? {}).flatMap(([tool, own]) => (own === choice ? [tool] : [])));
+      const level = ACCESS.find((known) => known === access[app.id]) ?? "ask";
+      return { ...app, access: level, lookups, always: chosen("always"), asks, blocked: chosen("off"), builtIn: builtIn.some(({ id }) => id === app.id) };
     });
+  }
+
+  const without = <Value>(record: Record<string, Value> | undefined, name: string) => Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => key !== name));
+  /** What is saved, with another rule for one tool. Null leaves it to the app's access. */
+  function withRule(saved: Saved, id: string, tool: string, rule: OwnRule | null): Saved {
+    const rules: Record<string, boolean> = without(saved.rules[id], tool);
+    const choices: Saved["choices"][string] = without(saved.choices[id], tool);
+    if (rule === "free" || rule === "asks") rules[tool] = rule === "free";
+    if (rule === "always" || rule === "off") choices[tool] = rule;
+    return { ...saved, rules: { ...saved.rules, [id]: rules }, choices: { ...saved.choices, [id]: choices } };
   }
 
   function folder(id: string): string {
@@ -75,7 +113,7 @@ export function createAppStore(directory: string, builtIn: BuiltInApp[]) {
   }
 
   return {
-    list,
+    list: () => list(),
     folder,
     get(id: string): App {
       const app = list().find((entry) => entry.id === id);
@@ -120,12 +158,13 @@ export function createAppStore(directory: string, builtIn: BuiltInApp[]) {
     },
     /** Forgets the sign-in, the reviewed tools and, unless it is built in, the app. */
     remove(id: string): void {
-      const { added, rules, off, used } = read();
-      const without = <Value>(record: Record<string, Value>) => Object.fromEntries(Object.entries(record).filter(([key]) => key !== id));
+      const { added, rules, choices, access, off, used } = read();
       writePrivate(file, {
         added: added.filter((app) => app.id !== id),
-        rules: without(rules),
-        off: without(off),
+        rules: without(rules, id),
+        choices: without(choices, id),
+        access: without(access, id),
+        off: without(off, id),
         used: used.filter((entry) => entry !== id),
       });
       rmSync(folder(id), { recursive: true, force: true });
@@ -142,13 +181,22 @@ export function createAppStore(directory: string, builtIn: BuiltInApp[]) {
       writePrivate(file, { ...saved, off });
     },
     /** Every name the user has a rule for. */
-    ruleNames: (id: string): string[] => Object.keys(read().rules[id] ?? {}),
-    /** `ended` are rules that these replace, such as the ones for actions inside a tool that asks again. */
-    setRules(id: string, tools: string[], isFree: boolean, ended: string[] = []): void {
+    ruleNames(id: string): string[] {
+      const { rules, choices } = read();
+      return [...new Set([...Object.keys(rules[id] ?? {}), ...Object.keys(choices[id] ?? {})])];
+    },
+    /** `ended` lose their rule if it lets them run freely, such as the ones for actions inside a tool that asks again. */
+    setRules(id: string, tools: string[], rule: OwnRule | null, ended: string[] = []): void {
+      let saved = read();
+      for (const tool of ended) if (saved.rules[id]?.[tool] || saved.choices[id]?.[tool] === "always") saved = withRule(saved, id, tool, null);
+      for (const tool of tools) saved = withRule(saved, id, tool, rule);
+      writePrivate(file, saved);
+    },
+    /** The app as it would be without the user's own rule for this tool. */
+    withoutRule: (id: string, tool: string): App => list(withRule(read(), id, tool, null)).find((app) => app.id === id)!,
+    setAccess(ids: string[], access: Access): void {
       const saved = read();
-      const kept = Object.entries(saved.rules[id] ?? {}).filter(([tool, wasFree]) => !(wasFree && ended.includes(tool)));
-      const changes = tools.map((tool) => [tool, isFree] as const);
-      writePrivate(file, { ...saved, rules: { ...saved.rules, [id]: Object.fromEntries([...kept, ...changes]) } });
+      writePrivate(file, { ...saved, access: { ...saved.access, ...Object.fromEntries(ids.map((id) => [id, access])) } });
     },
   };
 }

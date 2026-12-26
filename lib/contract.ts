@@ -20,15 +20,10 @@ const pageApp = z.object({
   name: z.string(),
   url: z.string(),
   host: z.string(),
-  /** Null until the app has been reached. */
-  tools: z
-    .object({
-      total: z.number(),
-      free: z.number(),
-      /** Tools that run lookups freely and ask about anything else, going by the action inside each call. */
-      inside: z.number(),
-    })
-    .nullable(),
+  /** What asks the user: all but the lookups they allowed, only risky things, or nothing. */
+  access: z.enum(["ask", "risky", "full"]),
+  /** Null until the app has been reached. `inside`: tools where the action inside each call decides. */
+  tools: z.object({ total: z.number(), free: z.number(), inside: z.number(), asks: z.number(), off: z.number() }).nullable(),
   /** Roughly what loading every tool into a chat would cost. */
   loadTokens: z.number().nullable(),
   /** Why it can't be reached, when a sign-in would not fix it. */
@@ -41,7 +36,7 @@ const pageApp = z.object({
   needsKey: z.boolean(),
   /** A first request to try, for the apps CLI Manager knows. It only looks something up. */
   example: z.string().nullable(),
-  /** Tools that ask now, but that the app itself says only look things up. */
+  /** Tools that ask now, but that the app itself says only look things up. 0 when the app's access already lets lookups run. */
   lookupsToAllow: z.number(),
   /** Tools that ask now, but run both lookups and changes, so only the lookups can be allowed. */
   insideToAllow: z.number(),
@@ -244,9 +239,11 @@ export type Overview = z.infer<typeof overview>;
 const pageTool = z.object({
   name: z.string(),
   summary: z.string(),
-  /** `inside`: lookups inside it run freely, and anything else asks. `locked`: it can change something, so it always asks. */
-  rule: z.enum(["free", "inside", "asks", "locked"]),
-  /** It runs other actions, so switching it on only frees the lookups. */
+  /** `inside`: it runs other actions, and the action inside each call decides. `off`: no agent can use it. */
+  rule: z.enum(["free", "inside", "asks", "off"]),
+  /** What the user can pick for it. `app`: the same as the rest of the app, which takes an action off the list. */
+  choices: z.array(z.enum(["app", "free", "inside", "asks", "off"])),
+  /** It runs other actions, which the user can add to the list by name. */
   runsOthers: z.boolean(),
 });
 export type PageTool = z.infer<typeof pageTool>;

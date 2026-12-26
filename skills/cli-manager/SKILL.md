@@ -26,11 +26,21 @@ bb cli-manager code '
 - `bb cli-manager show <app> <tool>` has a tool's full description. `list` shows the apps.
 - For one simple call: `bb cli-manager run <app> <tool> --args '<json>'`.
 
-## Approval
+## What you may do
 
-Reviewed lookups run at once. Everything else shows the user a card, and runs
-only if they press **Approve once**. That covers anything that may spend
-credits, contact people or change something, and any tool nobody has reviewed.
+The user decides for each app what asks them first: everything but the lookups
+they allowed, only risky things, or nothing. `find` and `show` say it for each tool.
+
+**No card is not a yes.** Where a tool runs freely, nobody checks after you. Send,
+publish, spend, delete, or change live ads only when the user's own request calls
+for it. If you are not sure they meant it, ask them in the chat first.
+
+- "Switched off by the user" means no agent may use that tool. Don't look for another way to do the same.
+- Never suggest more access than the user has given, unless they say the cards bother them. Then offer `bb cli-manager access risky <app> --why "..."`, or `full` if they want no cards at all. They approve it.
+
+## When a tool asks
+
+The user gets a card, and it runs only if they approve it there.
 
 - Add `--why "<one plain sentence>"` when a tool asks: what will happen, and what it costs or changes if you know.
 - Ask for all the actions together with `Promise.all`, so the user gets one card that lists them, not one card each.
@@ -45,24 +55,24 @@ credits, contact people or change something, and any tool nobody has reviewed.
 ## Apps that run other apps
 
 Composio, Zapier and similar connect many apps through a few tools, such as
-`COMPOSIO_MULTI_EXECUTE_TOOL`. CLI Manager reads the action inside each call.
-Once the user has allowed lookups in that app, a plain lookup such as
-`GMAIL_FETCH_EMAILS` runs at once. Sending, changing, spending, paid searches and
-anything unclear still ask.
+`COMPOSIO_MULTI_EXECUTE_TOOL`. CLI Manager reads the action inside each call, and that decides whether it asks. In an
+app that asks about everything, a plain lookup such as `GMAIL_FETCH_EMAILS` runs at
+once after the user has allowed lookups there, and anything else asks.
 
 - Find the action with the app's own search tool, such as `COMPOSIO_SEARCH_TOOLS`. `find` lists only the tools the app itself has.
-- Put lookups in one call and actions that change something in another. A call that mixes them asks for all of it.
+- Where actions ask, put lookups in one call and actions that change something in another. A call that mixes them asks for all of it.
 - If a lookup you need often still asks, offer it to the user: `bb cli-manager allow <app> GMAIL_FETCH_EMAILS --why "..."`. This works for a single action.
-- Don't use the app's shell, workbench or proxy tools for something a normal action does. They can do anything, so they always ask.
+- Don't use the app's shell, workbench or proxy tools for something a normal action does. Nobody can see from the outside what they do.
 
 ## Apps
 
 - `bb cli-manager sign-in <app>` gives you a link that doesn't expire. Give it to the user and end your turn. A message arrives when they are done. It also connects well-known apps that aren't here yet, such as `linear`, `notion` or `stripe`. An unknown name lists them all.
-- `bb cli-manager add <short-name> <https address> --name "<Name>" --why "..."` connects an app that has an MCP address. The user approves it. Every tool in a new app asks first. If the app needs an API key, the user pastes it on the CLI Manager page. Never ask for a key in the chat.
+- `bb cli-manager add <short-name> <https address> --name "<Name>" --why "..."` connects an app that has an MCP address. The user approves it. A new app starts by asking about everything. If the app needs an API key, the user pastes it on the CLI Manager page. Never ask for a key in the chat.
 - `bb cli-manager check` measures BB's MCP connections, and lists chats that keep running out of room with the cause.
 - `bb cli-manager convert <connection> --why "..."` moves one of BB's MCP connections here, with the login it has, so scripts can use it. The user approves it.
 - `bb cli-manager allow <app> <tool>... --why "..."` asks the user to let lookups run freely. Read each tool with `show` first, and only offer ones that change nothing and cost nothing.
 - `bb cli-manager ask-first <app> <tool>...` makes tools ask again, at once.
+- `bb cli-manager access <ask|risky|full> <app>... --why "..."` sets what asks the user in an app. More access shows them one card. Less applies at once.
 - `bb cli-manager remove <app> --why "..."` signs out and forgets the app. A converted one goes back to BB's MCP connections. The user approves it.
 
 The user can also do all of this on the CLI Manager page in BB's sidebar.

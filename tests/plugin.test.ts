@@ -317,10 +317,35 @@ test("a tool runs freely only after the user agrees, and ask-first undoes it", a
     expect((await world.cli("show", "searchatlas", tool)).stdout).toContain("Asks the user first");
 });
 
+test("only the user gives an app more access, while making it stricter needs no card", async () => {
+  const world = await setup();
+  await addPaidMedia(world);
+  const access = (level: string, ...apps: string[]) => world.cli("access", level, ...apps, "--why", "You asked for no cards.");
+  expect(await access("total", "searchatlas")).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("isn't a level") });
+
+  const refused = access("full", "searchatlas", "paid-media");
+  const card = await world.card();
+  expect(card.payload).toMatchObject({ heading: "Give agents full access to Search Atlas and Paid Media?", action: "full access", input: expect.stringContaining("Paid Media · media.test") });
+  world.harness.behavior.cancelInteraction(card.id);
+  expect(await refused).toMatchObject({ exitCode: 1 });
+  expect((await world.run("ppc_set_remote_status")).stderr).toContain("--why");
+
+  const given = access("full", "searchatlas", "paid-media");
+  await approve(world);
+  expect(await given).toMatchObject({ exitCode: 0, stdout: expect.stringContaining("full access") });
+  for (const app of ["searchatlas", "paid-media"]) expect(await world.run("ppc_set_remote_status", {}, [], app)).toMatchObject({ exitCode: 0 });
+  expect((await world.cli("find", "campaign")).stdout).toMatch(/searchatlas ppc_set_remote_status {2}\[runs freely\]/);
+
+  expect(await access("risky", "searchatlas")).toMatchObject({ exitCode: 0 });
+  expect((await world.run("ppc_set_remote_status")).stderr).toContain("--why");
+  expect(await world.run("brand_new_tool")).toMatchObject({ exitCode: 0 });
+  expect(world.cards()).toHaveLength(0);
+});
+
 test.each(["ppc_get_keyword_bid", "se_get_links"])("%s can't be freed, because the app marks it", async (tool) => {
   const world = await setup();
   const result = await world.cli("allow", "searchatlas", tool, "--why", "x");
-  expect(result).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("always ask") });
+  expect(result).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("Always allow button") });
   expect(world.cards()).toHaveLength(0);
 });
 
@@ -350,7 +375,7 @@ test("list says how each app is set up and what is waiting", async () => {
   const world = await setup();
   await world.run("ppc_set_remote_status", {}, [...WHY, "--wait", "0"]);
   const { stdout } = await world.cli("list");
-  expect(stdout).toContain("Connected. 8 tools: 2 run freely, 6 ask the user first.");
+  expect(stdout).toContain("Connected. 8 tools: 2 run freely, 6 ask the user first. The user set it to ask about everything.");
   expect(stdout).toMatch(/searchatlas ppc_set_remote_status {2}waiting/);
 });
 

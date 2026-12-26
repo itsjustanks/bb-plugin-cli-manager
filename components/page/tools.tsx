@@ -2,7 +2,7 @@ import { useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
+import { AccessControl, selectStyle } from "./access";
 import { Lookups } from "./apps";
 import { fmt } from "./space";
 import type { PageApp, PageTool } from "@/lib/contract";
@@ -14,8 +14,11 @@ function title(name: string) {
   const words = name.replace(/[_-]+/g, " ").trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
-const filters = ["All", "Runs freely", "Asks you"] as const;
+const filters = ["All", "Runs freely", "Asks you", "Off"] as const;
 type Filter = (typeof filters)[number];
+/** Under "Runs freely" too when it depends on the action, since some of them do. */
+const filterOf = (tool: PageTool): Filter => ({ free: "Runs freely", inside: "Runs freely", asks: "Asks you", off: "Off" } as const)[tool.rule];
+const choices = { app: "Same as the app", free: "Runs freely", inside: "Depends on the action", asks: "Asks you", off: "Off" };
 
 function ToolDetail({ app, tool }: { app: string; tool: string }) {
   const query = useTool(app, tool);
@@ -46,18 +49,15 @@ function ToolDetail({ app, tool }: { app: string; tool: string }) {
   );
 }
 
-function ToolRow({ app, tool, lockId }: { app: PageApp; tool: PageTool; lockId: string }) {
+function ToolRow({ app, tool }: { app: PageApp; tool: PageTool }) {
   const change = useChange();
   const [open, setOpen] = useState(false);
   const detailId = useId();
-  const free = tool.rule === "free" || tool.rule === "inside";
-  const locked = tool.rule === "locked";
   return (
     <li className="space-y-1 px-3 py-3 hover:bg-muted/30 @min-[32rem]:px-4">
       <div className="flex flex-col gap-1 @min-[32rem]:flex-row @min-[32rem]:items-start @min-[32rem]:gap-4">
         <button
           className="group flex min-w-0 flex-1 cursor-pointer gap-2 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-describedby={locked ? lockId : undefined}
           aria-expanded={open}
           aria-controls={open ? detailId : undefined}
           onClick={() => setOpen(!open)}
@@ -78,24 +78,19 @@ function ToolRow({ app, tool, lockId }: { app: PageApp; tool: PageTool; lockId: 
             )}
           </span>
         </button>
-        <div className="ml-6 flex min-h-7 shrink-0 items-center gap-2 text-xs @min-[32rem]:ml-0">
-          {locked ? (
-            <>
-              <Icon name="Lock" aria-hidden className="size-3.5" /> Always asks
-            </>
-          ) : (
-            <label className="flex min-h-7 cursor-pointer items-center gap-2">
-              {tool.rule === "inside" ? "Lookups run freely" : free ? "Runs freely" : "Asks you"}
-              <Switch
-                size="default"
-                checked={free}
-                disabled={change.busy}
-                aria-label={`Let ${tool.runsOthers ? `lookups inside ${tool.name}` : tool.name} run freely`}
-                onCheckedChange={(checked) => void change.run({ do: "rule", app: app.id, tool: tool.name, free: checked })}
-              />
-            </label>
-          )}
-        </div>
+        <select
+          className={`${selectStyle} ml-6 shrink-0 self-start @min-[32rem]:ml-0`}
+          aria-label={`When ${tool.name} asks you`}
+          value={tool.rule}
+          disabled={change.busy}
+          onChange={(event) => void change.run({ do: "rule", app: app.id, tool: tool.name, choice: event.target.value as keyof typeof choices })}
+        >
+          {tool.choices.map((choice) => (
+            <option key={choice} value={choice}>
+              {choices[choice]}
+            </option>
+          ))}
+        </select>
       </div>
       {change.error}
       {open && (
@@ -108,20 +103,17 @@ function ToolRow({ app, tool, lockId }: { app: PageApp; tool: PageTool; lockId: 
 }
 
 function ToolList({ app, tools }: { app: PageApp; tools: PageTool[] }) {
-  const lockId = useId();
   const results = useRef<HTMLParagraphElement>(null);
   const [filter, setFilter] = useState<Filter>("All");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const words = search.trim().toLowerCase().split(/\s+/);
   const matches = tools.filter((tool) => {
-    const free = tool.rule === "free" || tool.rule === "inside";
-    if (filter !== "All" && free !== (filter === "Runs freely")) return false;
+    if (filter !== "All" && filterOf(tool) !== filter) return false;
     const text = `${tool.name} ${tool.summary}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
-  const free = tools.filter((t) => t.rule === "free" || t.rule === "inside").length;
-  const counts = { All: tools.length, "Runs freely": free, "Asks you": tools.length - free };
+  const countOf = (option: Filter) => (option === "All" ? tools.length : tools.filter((tool) => filterOf(tool) === option).length);
   const count = matches.length;
   const lastPage = Math.max(0, Math.ceil(count / pageSize) - 1);
   const current = Math.min(page, lastPage);
@@ -164,7 +156,7 @@ function ToolList({ app, tools }: { app: PageApp; tools: PageTool[] }) {
                 setPage(0);
               }}
             >
-              {option} <span className="tabular-nums text-muted-foreground">{fmt(counts[option])}</span>
+              {option} <span className="tabular-nums text-muted-foreground">{fmt(countOf(option))}</span>
             </Button>
           ))}
         </div>
@@ -209,16 +201,10 @@ function ToolList({ app, tools }: { app: PageApp; tools: PageTool[] }) {
           </div>
         )}
       </div>
-      {visible.some((tool) => tool.rule === "locked") && (
-        <p id={lockId} className="flex items-start gap-2 pb-1 text-xs text-muted-foreground">
-          <Icon name="Lock" className="size-3.5 shrink-0" aria-hidden />
-          Locked tools can change something, so they always ask.
-        </p>
-      )}
       {count ? (
         <ul className="divide-y divide-border rounded-lg border border-border bg-card">
           {visible.map((tool) => (
-            <ToolRow key={tool.name} app={app} tool={tool} lockId={lockId} />
+            <ToolRow key={tool.name} app={app} tool={tool} />
           ))}
         </ul>
       ) : (
@@ -241,6 +227,61 @@ function ToolList({ app, tools }: { app: PageApp; tools: PageTool[] }) {
   );
 }
 
+/** Sets one action that runs inside a tool, such as sending an email through Composio. The app has to know it. */
+function OneAction({ app, example }: { app: PageApp; example: string }) {
+  const change = useChange();
+  const [name, setName] = useState("");
+  const [choice, setChoice] = useState<"asks" | "off" | "free">("asks");
+  const [saved, setSaved] = useState("");
+  const hintId = useId();
+  return (
+    <details className="rounded-lg border border-border bg-card px-3 py-3 @min-[32rem]:px-4">
+      <summary className="cursor-pointer text-sm font-medium">Set one action inside {app.name}</summary>
+      <form
+        className="mt-3 space-y-2 text-xs"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const tool = name.trim();
+          setSaved("");
+          void change.run({ do: "rule", app: app.id, tool, choice }, () => {
+            setSaved(`Saved ${tool}. It is on the list now.`);
+            setName("");
+          });
+        }}
+      >
+        <p id={hintId} className="text-muted-foreground">
+          Some tools here run other actions. Give the action’s exact name to have that one ask you, or to switch it off.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            className="min-w-0 flex-1 basis-52"
+            aria-label="Action name"
+            aria-describedby={hintId}
+            placeholder={`Such as ${example}`}
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <select className={selectStyle} aria-label="What it does" value={choice} onChange={(event) => setChoice(event.target.value as typeof choice)}>
+            {(["asks", "off", "free"] as const).map((option) => (
+              <option key={option} value={option}>
+                {choices[option]}
+              </option>
+            ))}
+          </select>
+          <Button type="submit" size="sm" disabled={change.busy || !name.trim()}>
+            {change.busy ? "Checking…" : "Save"}
+          </Button>
+        </div>
+        {saved && <p role="status">{saved}</p>}
+        {change.error}
+      </form>
+    </details>
+  );
+}
+
 export function Tools({ app }: { app: PageApp }) {
   const query = useTools(app.id);
   return (
@@ -248,9 +289,10 @@ export function Tools({ app }: { app: PageApp }) {
       <header className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight">{app.name} tools</h1>
         <p className="max-w-prose text-muted-foreground">
-          Select a tool for details. Switch it on to let agents use it without asking in any chat.
+          Pick what asks you in this app. You can set any tool apart below, for every chat.
         </p>
       </header>
+      {app.tools && <AccessControl app={app} />}
       <Lookups app={app} />
       {app.problem && (
         <p role="alert" className="text-destructive">
@@ -260,7 +302,12 @@ export function Tools({ app }: { app: PageApp }) {
       <ReadStatus query={query} what="tools" />
       {query.data &&
         (query.data.tools.length ? (
-          <ToolList app={app} tools={query.data.tools} />
+          <>
+            <ToolList app={app} tools={query.data.tools} />
+            {query.data.tools.some((tool) => tool.runsOthers) && (
+              <OneAction app={app} example={query.data.tools.some(({ name }) => /MULTI_EXECUTE_TOOL$/.test(name)) ? "GMAIL_SEND_EMAIL" : "tool:action"} />
+            )}
+          </>
         ) : app.tools ? (
           <p>This app has no tools to show.</p>
         ) : (

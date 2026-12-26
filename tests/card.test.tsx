@@ -14,15 +14,16 @@ const payload = {
   why: "Pauses the winter campaign.",
   description: "Pause or enable ONE campaign.",
   input: '{\n  "campaign": 7\n}',
+  always: "",
 };
 
-async function show(answer: { status: number; body: object }) {
+async function show(answer: { status: number; body: object }, more: Partial<typeof payload> = {}) {
   const fetched = vi.fn(async () => new Response(JSON.stringify(answer.body), { status: answer.status }));
   vi.stubGlobal("fetch", fetched);
   const app = await loadPluginApp(() => import("../app"));
   const submit = vi.fn(async () => {});
   const cancel = vi.fn(async () => {});
-  const interaction = { id: "i1", threadId: "thr_1", title: "Search Atlas", payload, createdAt: 0, expiresAt: 1 };
+  const interaction = { id: "i1", threadId: "thr_1", title: "Search Atlas", payload: { ...payload, ...more }, createdAt: 0, expiresAt: 1 };
   const slot = renderSlot(app.pendingInteractions[0]!, { interaction, submit, cancel } as never, {});
   return { slot, submit, cancel, fetched };
 }
@@ -35,6 +36,17 @@ test("Approve once fetches the code and submits it", async () => {
   await vi.waitFor(() => expect(submit).toHaveBeenCalledWith({ decision: "approve", code: "secret" }));
   expect(fetched).toHaveBeenCalledTimes(1);
   slot.lifecycle.unmount();
+});
+
+test("Always allow says what it frees, and is only there when the card can name it", async () => {
+  const { slot, submit } = await show({ status: 200, body: { code: "secret" } }, { always: "GMAIL_SEND_EMAIL" });
+  expect(slot.getByText(/lets every agent use/).textContent).toContain("GMAIL_SEND_EMAIL");
+  fireEvent.click(slot.getByRole("button", { name: "Always allow" }));
+  await vi.waitFor(() => expect(submit).toHaveBeenCalledWith({ decision: "approve", code: "secret", always: true }));
+  slot.lifecycle.unmount();
+  const other = await show({ status: 200, body: { code: "secret" } });
+  expect(other.slot.queryByRole("button", { name: "Always allow" })).toBeNull();
+  other.slot.lifecycle.unmount();
 });
 
 test("a refused code is explained and submits nothing", async () => {

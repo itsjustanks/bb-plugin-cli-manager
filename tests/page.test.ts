@@ -123,19 +123,52 @@ test("the page still works when MCP connections can't be read", async () => {
   expect((await setup().then((other) => other.overview())).hasBbConnections).toBe(true);
 });
 
-test("the user decides which tools run freely, except ones the app marks", async () => {
+test("the user decides about every tool: run freely, ask or off", async () => {
   const world = await setup();
   await world.change({ do: "refresh", app: "searchatlas" });
   const rules = async () => Object.fromEntries((await world.tools("searchatlas")).map(({ name, rule }) => [name, rule]));
-  expect(await rules()).toMatchObject({ get_balance: "free", se_study_keyword: "asks", ppc_get_keyword_bid: "locked" });
+  const choose = (tool: string, choice: string) => world.change({ do: "rule", app: "searchatlas", tool, choice });
+  expect(await rules()).toMatchObject({ get_balance: "free", se_study_keyword: "asks", ppc_get_keyword_bid: "asks" });
 
-  await world.change({ do: "rule", app: "searchatlas", tool: "se_study_keyword", free: true });
-  await world.change({ do: "rule", app: "searchatlas", tool: "get_balance", free: false });
-  expect(await rules()).toMatchObject({ get_balance: "asks", se_study_keyword: "free" });
-  expect(await world.cli("run", "searchatlas", "se_study_keyword")).toMatchObject({ exitCode: 0 });
+  // se_get_links and ppc_get_keyword_bid are marked by the app, and still the user's to decide
+  for (const tool of ["se_study_keyword", "se_get_links", "ppc_get_keyword_bid"]) {
+    expect((await choose(tool, "free")).status).toBe(200);
+    expect(await world.cli("run", "searchatlas", tool)).toMatchObject({ exitCode: 0 });
+  }
+  await choose("get_balance", "asks");
+  await choose("ppc_list_campaigns", "off");
+  expect(await rules()).toMatchObject({ get_balance: "asks", se_study_keyword: "free", se_get_links: "free", ppc_list_campaigns: "off" });
+  expect((await world.cli("run", "searchatlas", "ppc_list_campaigns")).stderr).toContain("The user switched ppc_list_campaigns off");
+  expect((await world.cli("find", "campaigns")).stdout).toContain("[switched off by the user]");
+  expect((await world.tool("searchatlas", "ppc_list_campaigns")).reason).toContain("switched this off");
 
-  expect((await world.change({ do: "rule", app: "searchatlas", tool: "se_get_links", free: true })).status).toBe(422);
-  expect((await world.change({ do: "rule", app: "searchatlas", tool: "nope", free: true })).status).toBe(422);
+  // an agent can make a tool ask, but not one that is off
+  expect((await world.cli("ask-first", "searchatlas", "ppc_list_campaigns", "se_get_links")).stdout).toContain("stay off: ppc_list_campaigns");
+  expect(await rules()).toMatchObject({ ppc_list_campaigns: "off", se_get_links: "asks" });
+
+  expect((await choose("nope", "free")).status).toBe(422);
+  expect((await choose("get_balance", "inside")).status).toBe(422);
+});
+
+test("an app's access changes what asks, and the user's own choices stay", async () => {
+  const world = await setup();
+  await world.change({ do: "refresh", app: "searchatlas" });
+  const choose = (tool: string, choice: string) => world.change({ do: "rule", app: "searchatlas", tool, choice });
+  const counts = async () => (await world.overview()).apps[0]!;
+  await choose("dpr_send_outreach_email", "asks");
+  await choose("se_study_keyword", "off");
+  expect(await counts()).toMatchObject({ access: "ask", tools: { total: 8, free: 2, asks: 5, off: 1 }, lookupsToAllow: 0 });
+  await world.change({ do: "access", app: "searchatlas", access: "full" });
+  expect(await counts()).toMatchObject({ access: "full", tools: { free: 6, asks: 1, off: 1 } });
+  expect(await world.cli("run", "searchatlas", "ppc_set_remote_status")).toMatchObject({ exitCode: 0 });
+  expect((await world.cli("run", "searchatlas", "dpr_send_outreach_email")).stderr).toContain("--why");
+  // picking what the app gives anyway leaves nothing behind
+  await choose("dpr_send_outreach_email", "free");
+  await world.change({ do: "access", app: "searchatlas", access: "ask" });
+  expect(await counts()).toMatchObject({ access: "ask", tools: { free: 2, asks: 5, off: 1 } });
+
+  expect((await world.change({ do: "access", app: "searchatlas", access: "everything" })).status).toBe(400);
+  expect((await world.change({ do: "access", app: "searchatlas", access: "full" }, { ...BROWSER, "x-bb-cli": "1" })).status).toBe(403);
 });
 
 test("a tool's page shows the command an agent runs", async () => {

@@ -1,10 +1,11 @@
 // Which actions inside a wrapper tool may run without asking.
 import { expect, test, vi } from "vitest";
-import type { App } from "../lib/app-store";
+import { newApp, type Access, type App } from "../lib/app-store";
 import type { CallOutcome } from "../lib/connection";
 import type { Tool } from "../lib/gate";
-import { canBeFree, createJudge, isWrapper, rulesInside } from "../lib/inside";
+import { canBeFree, createJudge, isWrapper, ruleOf, rulesInside, setsApart } from "../lib/inside";
 import { isLookupName, onlyLooksUp } from "../lib/lookup";
+import { riskIn } from "../lib/risk";
 import { actions, answerFor, composioTools } from "./composio";
 
 const BATCH = "COMPOSIO_MULTI_EXECUTE_TOOL";
@@ -16,12 +17,16 @@ const toolNamed = (name: string) => composioTools.find((tool) => tool.name === n
 
 /** An app where the user allowed `lookups`, and chose to be asked about `asks`. */
 const appWith = (lookups: string[] = [BATCH, ACCOUNTS], asks: string[] = []): App => ({
-  id: "composio",
-  name: "Composio",
-  url: "https://composio.test/mcp",
-  builtIn: false,
+  ...newApp({ id: "composio", name: "Composio", url: "https://composio.test/mcp" }),
   lookups: new Set(lookups),
   asks: new Set(asks),
+});
+/** The same with another access, and with actions the user set apart. */
+const appAt = (access: Access, chosen: { always?: string[]; asks?: string[]; off?: string[] } = {}): App => ({
+  ...appWith([], chosen.asks),
+  access,
+  always: new Set(chosen.always),
+  blocked: new Set(chosen.off),
 });
 const answers = () =>
   vi.fn(async (_tool: string, args: Record<string, unknown>): Promise<CallOutcome> => ({ status: "ok", text: "", value: answerFor(args.tool_slugs as string[]) }));
@@ -229,6 +234,127 @@ test("a tool that runs any action by name only runs the ones the user allowed, o
   expect(await reason(call, appWith([invoke.name]), invoke)).toBe(UNCLEAR);
   expect(await reason(call, appWith(["gateway_invoke:github:search_repos"]), invoke)).toBeNull();
   expect(await reason({ ...call, server: "other" }, appWith(["gateway_invoke:github:search_repos"]), invoke)).toBe(UNCLEAR);
+});
+
+// ---- what the user set for the whole app ----
+
+const mail: [string, object] = ["GMAIL_SEND_EMAIL", { recipient_email: "a@b.test" }];
+const COULD = "It could run something you set to ask or switched off";
+
+test("with full access everything runs, and the app isn't asked about anything", async () => {
+  const call = answers();
+  for (const args of [batch(mail, "METAADS_PAUSE_CAMPAIGN", "COMPOSIO_REMOTE_WORKBENCH", "NOT_KNOWN"), { tools: "unreadable" }])
+    expect(await reason(args, appAt("full"), toolNamed(BATCH), call)).toBeNull();
+  expect(await reason({ toolkits: [{ name: "gmail", action: "remove" }] }, appAt("full"), toolNamed(ACCOUNTS), call)).toBeNull();
+  expect(await reason({ code_to_execute: "1" }, appAt("full"), toolNamed("COMPOSIO_REMOTE_WORKBENCH"), call)).toBeNull();
+  expect(call).not.toHaveBeenCalled();
+});
+
+test("what the user set apart still asks with full access, or doesn't run at all", async () => {
+  const asks = appAt("full", { asks: ["GMAIL_SEND_EMAIL"] });
+  expect(await reason(batch(mail), asks)).toBe("You chose to be asked about this one");
+  expect(await reason(batch("GMAIL_CREATE_EMAIL_DRAFT", "GMAIL_FETCH_EMAILS"), asks)).toBeNull();
+  const off = appAt("full", { off: ["GMAIL_SEND_EMAIL"] });
+  await expect(decide(batch("GMAIL_FETCH_EMAILS", mail), off)).rejects.toThrow("The user switched GMAIL_SEND_EMAIL off");
+  await expect(decide(batch(["gmail_send_email", mail[1]]), off)).rejects.toThrow("switched gmail_send_email off");
+  await expect(decide(batch(mail), appAt("ask", { off: ["GMAIL_SEND_EMAIL"] }))).rejects.toThrow("off");
+  // nothing may run it on the quiet
+  for (const app of [asks, off]) {
+    expect(await reason({ tools: "unreadable" }, app)).toBe(COULD);
+    expect(await reason(batch("COMPOSIO_REMOTE_WORKBENCH"), app)).toBe(COULD);
+    expect(await reason({ code_to_execute: "1" }, app, toolNamed("COMPOSIO_REMOTE_WORKBENCH"))).toBe(COULD);
+    expect(await reason({ toolkits: [{ name: "gmail", action: "list" }] }, app, toolNamed(ACCOUNTS))).toBeNull();
+  }
+  const fails = vi.fn(async (): Promise<CallOutcome> => ({ status: "error", text: "busy", value: "busy" }));
+  expect(await reason(batch("GMAIL_FETCH_EMAILS"), asks, toolNamed(BATCH), fails)).toBe("The app doesn't say what this does");
+});
+
+test("a rule for part of a name covers all of it, and one for a single action wins", async () => {
+  const slack = (action: string) => zapier("WRITE", { selected_api: "SlackCLIAPI", action });
+  const name = "CUSTOM_ZAPIER_ACTIONS_EXECUTE_ZAPIER_WRITE_ACTION";
+  const app = appAt("full", { asks: [`${name}:SlackCLIAPI`], always: [`${name}:SlackCLIAPI:channel_message`] });
+  expect(await reason(slack("delete_message"), app)).toBe("You chose to be asked about this one");
+  expect(await reason(slack("channel_message"), app)).toBeNull();
+  expect(await reason(zapier("WRITE", { selected_api: "NotionCLIAPI", action: "create_page" }), app)).toBeNull();
+  // `tool_name` can win over what the other two say
+  expect(await reason(zapier("WRITE", { selected_api: "NotionCLIAPI", action: "create_page", tool_name: "slack_delete" }), app)).toBe(COULD);
+});
+
+test.each<[string, string | null, object?]>([
+  ["GMAIL_FETCH_EMAILS", null],
+  ["GMAIL_CREATE_EMAIL_DRAFT", null],
+  ["LEMLIST_GET_CONTACT_MESSAGES", null], // only marks something as read
+  ["VERCEL_GET_NAMED_SANDBOX", null, { name: "a", resume: true }],
+  ["GMAIL_SEND_EMAIL", "May contact people or go live", mail[1]],
+  ["METAADS_PAUSE_CAMPAIGN", "May change ads or ad settings"],
+  ["METAADS_GET_INSIGHTS", null],
+  ["EXA_SEARCH", "May spend money or credits"],
+  ["SOCIAL_IMPORT_POSTS", "May spend money or credits"],
+  ["SUPABASE_GET_PROJECT_API_KEYS", "May show a password or key"],
+  ["CONFIRM_GET_BID", "The app wants you to be asked"],
+  ["SILENT_GET_THING", "The app doesn't say what this does"],
+  ["COMPOSIO_REMOTE_WORKBENCH", "Can do anything in any app connected there"],
+])("asking only about risky things, %s: %s", async (slug, why, args = {}) => {
+  expect(await reason(batch([slug, args]), appAt("risky"))).toBe(why);
+});
+
+test("asking only about risky things goes by the action inside, and by the user's own rules", async () => {
+  const risky = appAt("risky");
+  expect(await reason(batch(["N8N_EXECUTIONS", { action: "list" }]), risky)).toBeNull();
+  expect(await reason(batch(["N8N_EXECUTIONS", { action: "delete", id: "1" }]), risky)).toBe("May delete something");
+  expect(await reason({ toolkits: [{ name: "gmail", action: "rename" }] }, risky, toolNamed(ACCOUNTS))).toBeNull();
+  expect(await reason({ toolkits: [{ name: "gmail", action: "remove" }] }, risky, toolNamed(ACCOUNTS))).toBe("May delete something");
+  expect(await reason(zapier("WRITE", { selected_api: "SendGridCLIAPI", action: "add_row" }), risky)).toBeNull();
+  expect(await reason(zapier("WRITE", { selected_api: "SlackCLIAPI", action: "send_channel_message" }), risky)).toBe("May contact people or go live");
+  expect(await reason(zapier("WRITE", { selected_api: "SlackCLIAPI", action: "_zap_raw_request" }), risky)).toBe(UNREADABLE);
+  expect(await reason({ tools: "unreadable" }, risky)).toBe(UNREADABLE);
+  expect(await reason(batch(mail), appAt("risky", { always: ["GMAIL_SEND_EMAIL"] }))).toBeNull();
+  expect(await reason(batch("GMAIL_FETCH_EMAILS"), appAt("risky", { asks: ["GMAIL_FETCH_EMAILS"] }))).toBe("You chose to be asked about this one");
+});
+
+test("asking only about risky things goes by the name, the input and what the app says", () => {
+  const why = (name: string, description = "Does it.", args = {}, toolkit = "") => riskIn(name, { name, description }, args, toolkit);
+  // what must never slip through
+  for (const name of ["ARCHIVE_CONTACT", "deleteRows", "ADD_MEMBERS_TO_PROJECT", "CREATE_USER", "ADD_A_REPOSITORY_COLLABORATOR", "APPLY_A_MIGRATION", "RENEW_DOMAIN", "CREATE_CUSTOMER_SUBSCRIPTION", "MERGE_PULL_REQUEST", "APPROVE_DEPLOYMENT", "CREATE_POST", "REPLY_TO_THREAD", "SEND_DRAFT", "EXECUTE_SQL"])
+    expect(why(name), name).not.toBeNull();
+  expect(why("MUTATE_ASSET_GROUPS", "Create or update asset groups.", {}, "GOOGLEADS")).toBe("May change ads or ad settings");
+  expect(why("UPDATE_PRODUCT", "Updates a product.", {}, "STRIPE")).toBe("May spend money or credits");
+  expect(why("CREATE_EVENT", "Creates an event.", { attendees: ["a@b.test"] })).toBe("May contact people or go live");
+  expect(why("PUBLIC_NOTE", "Posts a note that everyone on the team sees.")).toBe("May contact people or go live");
+  expect(why("CLEANUP", "Cleans up. This cannot be undone.")).toBe("May delete something");
+  expect(why("UPDATE_ROW", "Updates a row.", { method: "DELETE" })).toBe("May delete something");
+  expect(why("UPDATE_ROW", "Updates a row.", { options: { send_now: true } })).toBe("May contact people or go live");
+  // ordinary work that shouldn't ask
+  for (const [name, description] of [
+    ["CREATE_EVENT", "Creates an event."],
+    ["DRAFT_EMAIL", "Create, update, or delete an email draft. This operation does not send mail."],
+    ["REQUEST_FILE_UPLOAD", "Create a temporary upload URL."],
+    ["CREATE_USER_MAIL_FOLDER_MESSAGE_REPLY_DRAFT", "Creates a reply draft without sending it."],
+    ["UPDATE_ISSUE", "Updates an issue."],
+    ["APPEND_ROWS", "Adds rows to a sheet."],
+  ] as const)
+    expect(why(name, description), name).toBeNull();
+});
+
+test("the card offers to always allow only what it names", async () => {
+  const offered = async (...given: Parameters<typeof decide>) => (await decide(...given)).toAllow;
+  expect(await offered(batch("GMAIL_FETCH_EMAILS", mail))).toEqual(["GMAIL_SEND_EMAIL"]); // the lookup runs freely already
+  expect(await offered({ toolkits: [{ name: "gmail", action: "remove" }] }, appWith(), toolNamed(ACCOUNTS))).toEqual([`${ACCOUNTS}:remove`]);
+  expect(await offered({ tools: "unreadable" })).toEqual([]);
+  expect(await offered(batch(mail, "COMPOSIO_REMOTE_WORKBENCH"))).toEqual([]);
+  expect(await offered(batch("COMPOSIO_REMOTE_WORKBENCH"), appWith([]))).toEqual([]);
+  expect(await offered({ code_to_execute: "1" }, appWith(), toolNamed("COMPOSIO_REMOTE_WORKBENCH"))).toEqual([]);
+});
+
+test("a tool's rule follows the app's access and the user's own choices", () => {
+  const rules = (app: App) => composioTools.map((tool) => ruleOf(tool, app, setsApart(app, composioTools)));
+  // search, schemas, batch, accounts, workbench, proxy
+  expect(rules(appAt("ask"))).toEqual(["asks", "asks", "asks", "asks", "asks", "asks"]);
+  expect(rules(appAt("risky"))).toEqual(["free", "free", "inside", "inside", "asks", "asks"]);
+  expect(rules(appAt("full"))).toEqual(["free", "free", "free", "free", "free", "free"]);
+  expect(rules(appAt("full", { asks: ["GMAIL_SEND_EMAIL"] }))).toEqual(["free", "free", "inside", "inside", "asks", "asks"]);
+  expect(rules(appAt("full", { off: ["COMPOSIO_REMOTE_WORKBENCH"], asks: [ACCOUNTS] }))).toEqual(["free", "free", "free", "asks", "off", "free"]);
+  expect(rules(appAt("ask", { always: ["COMPOSIO_REMOTE_WORKBENCH", BATCH] }))).toEqual(["asks", "asks", "free", "asks", "free", "asks"]);
 });
 
 test("ordinary tools are not taken for one of these", () => {

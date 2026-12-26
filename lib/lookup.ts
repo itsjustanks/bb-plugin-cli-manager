@@ -21,7 +21,7 @@ const EITHER = words(
 );
 const JOINS = words("and or then");
 
-const split = (text: string) =>
+export const split = (text: string) =>
   text
     .replace(/([a-z\d])([A-Z])/g, "$1 $2")
     .toLowerCase()

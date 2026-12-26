@@ -1,6 +1,6 @@
-// The card that asks the user before an agent does anything beyond a reviewed
-// lookup, such as spending credits, contacting people or changing ads.
-import { useState } from "react";
+// The card that asks the user before an agent does something they want to be
+// asked about, such as spending credits, contacting people or changing ads.
+import { useId, useState } from "react";
 import { definePluginApp, experimental_THREAD_INFO_SECTION_GROUPS as SECTION_GROUPS } from "@get-bb/plugin-sdk/app";
 import type { PluginPendingInteractionProps } from "@get-bb/plugin-sdk/app";
 import { ChatCount } from "@/components/chat-count";
@@ -24,7 +24,8 @@ async function approvalCode(requestId: string): Promise<string> {
 }
 
 function ApprovalCard({ interaction, submit, cancel }: PluginPendingInteractionProps) {
-  const { requestId, heading, reason, why, target, action, input, description } = interaction.payload as CardPayload;
+  const { requestId, heading, reason, why, target, action, input, description, always } = interaction.payload as CardPayload;
+  const alwaysId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,11 +41,11 @@ function ApprovalCard({ interaction, submit, cancel }: PluginPendingInteractionP
       return false;
     }
   }
-  async function approve() {
+  async function approve(forGood: boolean) {
     let code = "";
     if (!(await answer(async () => (code = await approvalCode(requestId)), "Nothing was run."))) return;
     // Once the answer is on its way, a lost reply doesn't mean it didn't arrive.
-    await answer(async () => submit({ decision: "approve", code }), `BB didn't confirm your answer, so it may have run. Check request ${requestId} on the CLI Manager page.`);
+    await answer(async () => submit({ decision: "approve", code, ...(forGood ? { always: true } : {}) }), `BB didn't confirm your answer, so it may have run. Check request ${requestId} on the CLI Manager page.`);
   }
 
   return (
@@ -85,14 +86,24 @@ function ApprovalCard({ interaction, submit, cancel }: PluginPendingInteractionP
         <Button
           size="sm"
           disabled={busy}
-          onClick={() => void approve()}
+          onClick={() => void approve(false)}
         >
           Approve once
         </Button>
+        {always && (
+          <Button size="sm" variant="outline" disabled={busy} aria-describedby={alwaysId} onClick={() => void approve(true)}>
+            Always allow
+          </Button>
+        )}
         <Button size="sm" variant="outline" disabled={busy} onClick={() => void answer(async () => cancel(), "BB didn't get your answer.")}>
           Don't run
         </Button>
       </div>
+      {always && (
+        <p id={alwaysId} className="text-xs text-muted-foreground">
+          Always allow runs it now and lets every agent use <span className="break-all font-mono">{always}</span> without asking, with any input.
+        </p>
+      )}
     </section>
   );
 }

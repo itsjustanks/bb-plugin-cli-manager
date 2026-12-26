@@ -2,15 +2,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
-import type { App, AppAddress, createAppStore } from "./app-store";
+import type { App, AppAddress, createAppStore, OwnRule } from "./app-store";
 import type { createApprovals } from "./approvals";
 import { changeSchema, type Change, type NewKey } from "./change";
 import { sameAddress, type createConverter } from "./convert";
 import type { Overview, PageTool, ToolDetail } from "./contract";
 import { APPROVED_ONLY, DIRECTORY } from "./directory";
 import { isFromUser } from "./from-user";
-import { isOwnLookup, reasonToAsk, type Tool } from "./gate";
-import { canBeFree, isInside, isWrapper, ruleOf, rulesInside } from "./inside";
+import { isOwnLookup, type Tool } from "./gate";
+import { canBeFree, freeRule, insideOf, isInside, isWrapper, ruleOf, rulesInside, setsApart, whyAsks } from "./inside";
 import { firstSentence, messageOf, tokens } from "./text";
 
 /** Good commands that apps ship themselves. Agents use these directly, so they skip CLI Manager and its card. */
@@ -29,12 +29,23 @@ const READY_COMMANDS = [
 const GUIDE = fileURLToPath(new URL("../skills/cli-manager/SKILL.md", import.meta.url));
 
 const INSIDE = "An action that runs inside one of this app's tools.";
-const describeWrapper = (tool: Tool, app: App) =>
-  ruleOf(tool, app) === "inside"
-    ? "This runs other actions. Lookups run freely, and anything else asks you."
-    : canBeFree(tool)
-      ? "This runs other actions. Switch it on to let lookups run freely. Anything else still asks you."
-      : "This can run any action, so it always asks you.";
+const OFF = "You switched this off, so no agent can use it.";
+const YOURS = "You chose to be asked about this one.";
+function describeWrapper(tool: Tool, app: App, apart: boolean): string {
+  const rule = ruleOf(tool, app, apart);
+  if (rule === "free") return "This runs other actions, and they all run freely.";
+  if (rule === "asks") {
+    if (app.asks.has(tool.name)) return YOURS;
+    return canBeFree(tool)
+      ? "This runs other actions. Pick “Depends on the action” to let lookups run freely. Anything else still asks you."
+      : "This can run any action, so it asks you.";
+  }
+  return {
+    lookups: "This runs other actions. Lookups run freely, and anything else asks you.",
+    "all but risky": "This runs other actions. Risky ones ask you, and the rest run freely.",
+    "all but set apart": "This runs other actions. They run freely, except what you set to ask or off.",
+  }[insideOf(tool, app)];
+}
 
 /** What the CLI Manager page shows, and the changes the user makes there. */
 export function servePage(
@@ -45,6 +56,8 @@ export function servePage(
     converter: ReturnType<typeof createConverter>;
     savedTools: (app: App) => Tool[] | null;
     refreshTools: (app: App) => Promise<Tool[]>;
+    /** Whether an action with this name can run inside one of the app's tools. Asks the app. */
+    hasAction: (app: App, name: string) => Promise<boolean>;
     problemWith: (app: App) => string | null;
     /** Drops everything kept under a short name. */
     forget: (id: string) => void;
@@ -60,9 +73,13 @@ export function servePage(
 ) {
   const { apps, approvals, converter, savedTools } = options;
 
-  /** Leaves out what the user set to ask. Never for a built-in app: somebody went through its tools by hand, and left out the ones that cost something. */
+  /** Leaves out what the user has a choice for. Never for a built-in app: somebody went through its tools by hand, and left out the ones that cost something. */
   const lookupsToAllow = (app: App) =>
-    app.builtIn ? [] : (savedTools(app) ?? []).filter((tool) => !app.lookups.has(tool.name) && !app.asks.has(tool.name) && (isWrapper(tool) ? canBeFree(tool) : isOwnLookup(tool)));
+    app.builtIn || app.access !== "ask"
+      ? []
+      : (savedTools(app) ?? []).filter(
+          (tool) => ![app.lookups, app.always, app.asks, app.blocked].some((chosen) => chosen.has(tool.name)) && (isWrapper(tool) ? canBeFree(tool) : isOwnLookup(tool)),
+        );
 
   async function overview(): Promise<Overview> {
     const { mcp, alsoInMcp, canRead, has } = await converter.connections();
@@ -77,7 +94,9 @@ export function servePage(
       knowsAddress: options.knowsAddress(),
       apps: known.map((app) => {
         const tools = savedTools(app);
-        const count = (rule: string) => tools?.filter((tool) => ruleOf(tool, app) === rule).length ?? 0;
+        const apart = setsApart(app, tools ?? []);
+        const rules = tools?.map((tool) => ruleOf(tool, app, apart)) ?? [];
+        const count = (wanted: string) => rules.filter((rule) => rule === wanted).length;
         const toAllow = lookupsToAllow(app);
         const insideToAllow = toAllow.filter(isWrapper).length;
         return {
@@ -85,7 +104,8 @@ export function servePage(
           name: app.name,
           url: app.url,
           host: new URL(app.url).host,
-          tools: tools && { total: tools.length, free: count("free"), inside: count("inside") },
+          access: app.access,
+          tools: tools && { total: tools.length, free: count("free"), inside: count("inside"), asks: count("asks"), off: count("off") },
           loadTokens: tools && tokens(JSON.stringify(tools.map(({ hints: _hints, ...tool }) => tool))),
           problem: options.problemWith(app),
           login: app.through ? ("bb" as const) : app.key ? ("key" as const) : ("own" as const),
@@ -120,18 +140,36 @@ export function servePage(
     };
   }
 
+  /** An action inside a tool is only on the list while the user has a choice for it. */
+  const chosenInside = (app: App, own: Tool[]) => apps.ruleNames(app.id).filter((name) => isInside(own, name));
+  const choiceInside = (app: App, name: string) => (app.blocked.has(name) ? "off" : app.asks.has(name) ? "asks" : "free");
+
+  function choicesFor(tool: Tool, app: App, apart: boolean): PageTool["choices"] {
+    if (!isWrapper(tool)) return ["free", "asks", "off"];
+    // While something inside is set apart, no tool that could run it runs freely as a whole.
+    const goesByAction = { ask: canBeFree(tool), risky: true, full: apart }[app.access] || ruleOf(tool, app, apart) === "inside";
+    return [...(apart ? [] : (["free"] as const)), ...(goesByAction ? (["inside"] as const) : []), "asks", "off"];
+  }
+
   function tools(id: string): PageTool[] {
     const app = apps.get(id);
     const own = savedTools(app) ?? [];
-    const inside = apps.ruleNames(id).filter((name) => isInside(own, name));
+    const apart = setsApart(app, own);
     return [
       ...own.map((tool): PageTool => ({
         name: tool.name,
         summary: firstSentence(tool.description),
-        rule: canBeFree(tool) ? ruleOf(tool, app) : "locked",
+        rule: ruleOf(tool, app, apart),
+        choices: choicesFor(tool, app, apart),
         runsOthers: isWrapper(tool),
       })),
-      ...inside.map((name): PageTool => ({ name, summary: INSIDE, rule: app.lookups.has(name) ? "free" : "asks", runsOthers: false })),
+      ...chosenInside(app, own).map((name): PageTool => ({
+        name,
+        summary: INSIDE,
+        rule: choiceInside(app, name),
+        choices: ["app", "free", "asks", "off"],
+        runsOthers: false,
+      })),
     ].sort((a, b) => a.name.localeCompare(b.name));
   }
 
@@ -139,21 +177,38 @@ export function servePage(
     const app = apps.get(id);
     const own = savedTools(app) ?? [];
     const found = own.find((entry) => entry.name === name);
-    if (!found && isInside(own, name) && apps.ruleNames(id).includes(name))
+    if (!found && chosenInside(app, own).includes(name))
       return {
         description: INSIDE,
-        reason: app.lookups.has(name) ? null : "You chose to be asked about this one",
+        reason: { off: OFF, asks: YOURS, free: null }[choiceInside(app, name)],
         input: "The app describes it when an agent looks it up.",
         command: `bb cli-manager show ${app.id} ${name}`,
       };
     if (!found) throw new PluginCliError(`${app.name} has no tool named "${name}".`);
-    const reason = isWrapper(found) ? describeWrapper(found, app) : reasonToAsk(found, app.lookups);
+    const apart = setsApart(app, own);
+    const rule = ruleOf(found, app, apart);
+    const reason = rule === "off" ? OFF : isWrapper(found) ? describeWrapper(found, app, apart) : app.asks.has(name) ? YOURS : whyAsks(found, app, apart);
     return {
       description: found.description,
-      reason,
+      reason: reason && (reason.endsWith(".") ? reason : `${reason}.`),
       input: JSON.stringify(found.inputSchema ?? {}, null, 2),
-      command: `bb cli-manager run ${app.id} ${found.name} --args '{…}'${reason ? ' --why "…"' : ""}`,
+      command: `bb cli-manager run ${app.id} ${found.name} --args '{…}'${rule === "asks" || rule === "inside" ? ' --why "…"' : ""}`,
     };
+  }
+
+  /** Saves what the user picked for one tool. Letting it run needs no rule when the app's access does that already. */
+  async function choose(app: App, name: string, choice: PageTool["choices"][number]): Promise<void> {
+    const own = savedTools(app) ?? [];
+    const found = own.find((entry) => entry.name === name);
+    if (!found && !chosenInside(app, own).includes(name) && !(await options.hasAction(app, name))) throw new Error(`${app.name} has no tool or action named "${name}".`);
+    const plain = apps.withoutRule(app.id, name);
+    const apart = setsApart(plain, own);
+    if (found && !choicesFor(found, plain, apart).includes(choice)) throw new Error(`That can't be picked for ${name}.`);
+    if (!found && choice === "inside") throw new Error(`That can't be picked for ${name}.`);
+    const isDefault = choice === "app" || (found !== undefined && choice !== "asks" && ruleOf(found, plain, apart) === choice);
+    const rule: OwnRule = choice === "free" ? freeRule(found) : choice === "inside" ? "free" : choice === "off" ? "off" : "asks";
+    const ended = choice === "asks" || choice === "off" ? rulesInside(own, name, apps.ruleNames(app.id)) : [];
+    apps.setRules(app.id, [name], isDefault ? null : rule, ended);
   }
 
   /** The new app's id, or null for a change to one that exists. */
@@ -178,16 +233,10 @@ export function servePage(
       await options.useKey(app, change.key);
     }
     if (change.do === "remove" || change.do === "move-back") await converter.remove(app);
-    if (change.do === "allow-lookups") apps.setRules(app.id, lookupsToAllow(app).map(({ name }) => name), true);
+    if (change.do === "allow-lookups") apps.setRules(app.id, lookupsToAllow(app).map(({ name }) => name), "free");
     if (change.do === "refresh") await options.refreshTools(app).catch(() => {}); // the page shows what went wrong
-    if (change.do === "rule") {
-      const own = savedTools(app) ?? [];
-      const found = own.find((entry) => entry.name === change.tool);
-      const isInner = isInside(own, change.tool) && apps.ruleNames(app.id).includes(change.tool);
-      if (!found && !isInner) throw new Error(`${app.name} has no tool named "${change.tool}".`);
-      if (change.free && found && !canBeFree(found)) throw new Error("This can change something, so it always asks.");
-      apps.setRules(app.id, [change.tool], change.free, change.free ? [] : rulesInside(own, change.tool, apps.ruleNames(app.id)));
-    }
+    if (change.do === "access") apps.setAccess([app.id], change.access);
+    if (change.do === "rule") await choose(app, change.tool, change.choice);
     return null;
   }
 
