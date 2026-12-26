@@ -19,7 +19,7 @@ const tools = isComposio ? composioTools.map(({ hints, ...tool }) => ({ ...tool,
 ];
 const reply = (id, result) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
 
-createInterface({ input: process.stdin }).on("line", (line) => {
+createInterface({ input: process.stdin }).on("line", async (line) => {
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
   if (method === "initialize" && process.env.STUB_LOG) appendFileSync(`${process.env.STUB_LOG}.connections`, "{}\n");
@@ -33,6 +33,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "tools/call") {
     if (process.env.STUB_LOG) appendFileSync(process.env.STUB_LOG, `${JSON.stringify(params)}\n`);
     if (params.arguments?.hang) return;
+    if (params.arguments?.session_id === "slow") await new Promise((resolve) => setTimeout(resolve, 1_500));
     if (params.arguments?.fail) return reply(id, { isError: true, content: [{ type: "text", text: "stub failure" }] });
     if (params.name === "COMPOSIO_GET_TOOL_SCHEMAS") return reply(id, { content: [{ type: "text", text: JSON.stringify(answerFor(params.arguments.tool_slugs)) }] });
     return reply(id, { content: [{ type: "text", text: JSON.stringify({ ran: params.name, got: params.arguments }) }] });

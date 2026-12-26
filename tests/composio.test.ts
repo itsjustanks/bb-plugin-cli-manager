@@ -1,5 +1,5 @@
 // Composio behind CLI Manager, from the page's one click to a script.
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { setup } from "./code-world";
 
 const COMPOSIO = { id: "composio", name: "Composio", url: "https://composio.test/mcp" };
@@ -125,6 +125,19 @@ test("something switched off while its card was open isn't sent", async () => {
   expect((await asked).stderr).toContain("The user switched GMAIL_SEND_EMAIL off");
   expect(world.sent()).toHaveLength(0);
   expect((await world.tools("composio")).find(({ name }) => name === "GMAIL_SEND_EMAIL")?.rule).toBe("off");
+});
+
+test("switching the app off halfway stops the rest of an approved batch", async () => {
+  const world = await ready();
+  const slow = { tool_slug: "GMAIL_CREATE_EMAIL_DRAFT", arguments: { body: "Hi" } };
+  const run = (tool: object, more = "") => `composio.${BATCH}({ tools: [${JSON.stringify(tool)}], sync_response_to_workbench: false${more} })`;
+  const asked = world.code(`return (await Promise.allSettled([${run(slow, ', session_id: "slow"')}, ${run(send)}])).map(({ status }) => status)`, ...why);
+  await world.card();
+  await world.approve();
+  await vi.waitFor(() => expect(world.sent()).toHaveLength(1), { timeout: 10_000 });
+  expect(await world.change({ do: "use-in-chat", app: "composio", threadId: "thr_1", on: false })).toBe(200);
+  expect((await asked).stdout).toContain("rejected");
+  expect(world.sent()).toHaveLength(1);
 });
 
 test.each(["run", "code"] as const)("Always allow on a card from %s runs it, and that action never asks again", async (command) => {

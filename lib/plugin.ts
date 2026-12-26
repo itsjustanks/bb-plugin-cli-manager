@@ -370,8 +370,8 @@ export function createPlugin(
         const saved = savedTools(app);
         const tools = saved && Date.now() - saved.fetchedAt < HOUR ? saved.tools : await refreshTools(app);
         const latest = tools.find(({ name }) => name === tool.name);
-        // Judged as it was then, but the user may have switched something off since.
-        const again = latest && (await judge.decide({ ...app, blocked: now.blocked }, latest, args, callIn(app)));
+        // Judged as it was then, but with what the user has set to ask or switched off since.
+        const again = latest && (await judge.decide({ ...app, asks: now.asks, blocked: now.blocked }, latest, args, callIn(app)));
         return again?.basis === shown.basis ? null : `${app.name} changed what this does while the card was open. Ask again, so the user sees what it does now.`;
       } catch (error) {
         return `${app.name} couldn't be checked before sending. ${messageOf(error)}`;

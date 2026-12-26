@@ -144,9 +144,9 @@ export function rulesInside(tools: Tool[], name: string, rules: string[]): strin
 export function whyAsks(tool: Tool, app: App, apart: boolean, args: Input = {}): string | null {
   const own = ownChoice(app, tool.name);
   if (own) return own;
-  const isBlind = apart && ANYTHING.test(tool.name); // even if the user let it run freely before that
+  if (apart && ANYTHING.test(tool.name)) return COULD_RUN_IT; // even if the user let it run freely before that
   const mode = modeOf(app);
-  if (own === null || mode === "free") return isBlind ? COULD_RUN_IT : null;
+  if (own === null || mode === "free") return null;
   if (app.lookups.has(tool.name) && !isMarked(tool)) return null;
   return mode === "risky" ? riskIn(tool.name, tool, args) : reasonToAsk(tool, app.lookups);
 }
@@ -297,7 +297,7 @@ export function createJudge(apart: (app: App) => boolean = (app) => app.asks.siz
           const isKnown = own !== undefined && ![app.asks, app.blocked].some((rules) => startsRule(action.name, rules));
           const isBlind = isWatched && ANYTHING.test(action.name);
           if (!isBlind && (isKnown || (mode === "free" && !isWatched))) return [{ name: action.name, reason: own ?? null, isOpenEnded: true }];
-          return [{ name: action.name, reason: isWorthReading ? "The app doesn't say what this does" : isLookupName(action.name) ? NOT_YET : riskOf(action.name), isOpenEnded: true }];
+          return [{ name: action.name, reason: isBlind ? COULD_RUN_IT : isWorthReading ? "The app doesn't say what this does" : isLookupName(action.name) ? NOT_YET : riskOf(action.name), isOpenEnded: true }];
         }
         const problem = inputProblem(found.tool, action.args);
         if (problem) throw new Error(`${action.name}: ${problem}`);
@@ -333,7 +333,8 @@ export function createJudge(apart: (app: App) => boolean = (app) => app.asks.siz
     const action = name.toLowerCase().startsWith(`${toolkit.toLowerCase()}_`) ? name.slice(toolkit.length + 1) : name;
     const own = ownChoice(app, name);
     if (own) return own;
-    if (own === null || mode === "free") return ANYTHING.test(name) && apart(app) ? COULD_RUN_IT : null;
+    if (ANYTHING.test(name) && apart(app)) return COULD_RUN_IT;
+    if (own === null || mode === "free") return null;
     if (ANYTHING.test(name)) return "Can do anything in any app connected there";
     if (WANTS_ASKING.test(tool.description)) return APP_ASKS;
     if (app.lookups.has(name)) return null;

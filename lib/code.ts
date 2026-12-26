@@ -275,6 +275,12 @@ export function createCode(options: {
           outcomes.push({ status: "unsent", text: "Not sent, because the one before it gave no clear answer." });
           continue;
         }
+        // The user may switch something off halfway.
+        const problem = outcomes.length > 0 ? await options.changedSince(app, tool, args, decision, threadId) : null;
+        if (problem) {
+          outcomes.push({ status: "unsent", text: problem });
+          continue;
+        }
         const said = `${decision.action} ${clip(JSON.stringify(args), false, 200, "the card")}`;
         // Saved first, so a restart halfway can't make it look as if nothing was sent.
         const place = run.acted.push(`${said}: ${SAID.unknown}`) - 1;

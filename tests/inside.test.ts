@@ -276,6 +276,12 @@ test("the stricter choice wins, and nothing gets round it", async () => {
   const workbench = appAt("full", { always: ["COMPOSIO_REMOTE_WORKBENCH"], off: ["GMAIL_SEND_EMAIL"] });
   expect(await reason({ code_to_execute: "1" }, workbench, toolNamed("COMPOSIO_REMOTE_WORKBENCH"))).toBe(COULD);
   expect(await reason(batch("COMPOSIO_REMOTE_WORKBENCH"), workbench)).toBe(COULD);
+  const plain: Tool = { name: "COMPOSIO_REMOTE_WORKBENCH", description: "Runs code.", hints: { readOnlyHint: true } };
+  for (const access of ["ask", "risky"] as const) {
+    const allowed = { ...appAt(access, { off: ["GMAIL_SEND_EMAIL"] }), lookups: new Set([plain.name]) };
+    expect(await reason({}, allowed, plain)).toBe(COULD);
+    expect(await reason(batch("COMPOSIO_REMOTE_WORKBENCH"), allowed)).toBe(COULD);
+  }
   // one action of a tool inside, in an app that asks about everything
   await expect(decide(batch(["N8N_EXECUTIONS", { action: "delete" }]), appAt("ask", { off: ["N8N_EXECUTIONS:delete"] }))).rejects.toThrow("off");
   expect(await reason(batch(["N8N_EXECUTIONS", { action: "list" }]), appAt("ask", { off: ["N8N_EXECUTIONS:delete"] }))).toBe(NOT_YET);
