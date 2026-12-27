@@ -1,9 +1,9 @@
 Apps share their tools with agents through MCP, a standard way to connect the two. One
 app can have hundreds of tools, and a chat may load them all before it starts. Search
 Atlas alone has 785, which take about 356,000 tokens, the small pieces of text a model
-reads. The CLI Manager guide that replaces them takes about 1,500. An agent looks up only
-the tools it needs, does the job in one short script, and only the result goes into the
-chat.
+reads. CLI Manager replaces them with two small ones, about 400 tokens. An agent looks up
+only the tools it needs, does the job in one short script, and only the result goes into
+the chat.
 
 ## What you get
 

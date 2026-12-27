@@ -12,6 +12,7 @@ import { isFromUser } from "./from-user";
 import { isOwnLookup, type Tool } from "./gate";
 import { canBeFree, canDoAnything, freeRule, insideOf, isInside, isWrapper, ruleOf, rulesInside, setsApart, whyAsks } from "./inside";
 import { firstSentence, messageOf, tokens } from "./text";
+import { TOOL_TOKENS } from "./tools";
 
 /** Good commands that apps ship themselves. Agents use these directly, so they skip CLI Manager and its card. */
 const READY_COMMANDS = [
@@ -136,7 +137,7 @@ export function servePage(
       requests: approvals
         .recent(20)
         .map(({ id, threadId, appName, tool, why, createdAt, state }) => ({ id, threadId, appName, tool, why: why ?? "", createdAt, state })),
-      guideTokens: tokens(readFileSync(GUIDE, "utf8")),
+      guideTokens: TOOL_TOKENS + tokens(readFileSync(GUIDE, "utf8")),
     };
   }
 

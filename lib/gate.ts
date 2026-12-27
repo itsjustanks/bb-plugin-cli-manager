@@ -1,3 +1,4 @@
+import { onlyLooksUp } from "./lookup";
 import { inputOf } from "./signature";
 
 export interface Tool {
@@ -13,6 +14,10 @@ export const WANTS_ASKING = /\[REQUIRES CONFIRMATION\]/i;
 /** The app itself says this tool changes something, so it asks even if somebody reviewed it. */
 export const isMarked = ({ description, hints }: Tool): boolean =>
   WANTS_ASKING.test(description) || hints?.readOnlyHint === false || hints?.destructiveHint === true;
+
+/** Nothing says that it only looks something up: not the app, the user, or its own name and description. */
+export const mayChange = (tool: Tool, lookups: ReadonlySet<string>): boolean =>
+  isMarked(tool) || !(tool.hints?.readOnlyHint === true || lookups.has(tool.name) || onlyLooksUp(tool.name, tool.description));
 
 export const UNCLEAR = "Changes something, or its cost isn't clear";
 /** Whether what an app says about a tool talks of spending. A purchase order or credit note is only a document. */

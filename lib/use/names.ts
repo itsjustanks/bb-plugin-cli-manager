@@ -74,8 +74,10 @@ function appIn(command: string, apps: Record<string, string>): Key | null {
   const [, does, app] = /\bbb cli-manager (run|find|code)\s+(\S+)?/.exec(command) ?? [];
   if (!does) return null;
   if (does === "run" && app && /^[a-z]/.test(app)) return key("apps", `cli:${app}`);
-  if (does !== "code") return null;
-  const id = Object.entries(apps).find(([name]) => command.includes(`${name}.`))?.[1];
+  return does === "code" ? appInScript(command, apps) : null;
+}
+function appInScript(script: string, apps: Record<string, string>): Key | null {
+  const id = Object.entries(apps).find(([name]) => script.includes(`${name}.`))?.[1];
   return id ? key("apps", `cli:${id}`) : null;
 }
 
@@ -104,13 +106,14 @@ export function command(text: string, apps: Record<string, string> = {}): Key {
 
 /** What a call to a tool was for. */
 export function called(name: string, input: unknown, apps: Record<string, string>): Key {
-  const given = (input ?? {}) as { command?: unknown; cmd?: unknown; skill?: unknown; file_path?: unknown; name?: unknown };
+  const given = (input ?? {}) as { command?: unknown; cmd?: unknown; skill?: unknown; file_path?: unknown; name?: unknown; script?: unknown };
   if (name === "Skill") return skill(String(given.skill ?? "unnamed"));
   if (SHELLS.has(name)) return command(String(given.command ?? given.cmd ?? ""), apps);
   if (name in WORK) return skillIn(String(given.file_path ?? "")) ?? WORK[name]!;
   const tool = toolName(name);
   // BB's tool for calling a connection whose own tools the agent doesn't carry.
   if (tool === key("tools", "bb_mcp_call_tool") && typeof given.name === "string") return key("apps", given.name.split("__")[0]!);
+  if (tool === key("tools", "cli_manager_code") && typeof given.script === "string") return appInScript(given.script, apps) ?? tool;
   return tool;
 }
 

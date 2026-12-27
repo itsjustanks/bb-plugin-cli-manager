@@ -1,9 +1,10 @@
 // A BB with a stand-in Search Atlas, for the tests that run scripts.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
+import { createFakePluginHost, makePluginAgentConfigurationContext } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, vi } from "vitest";
 import { createAppStore, type AppAddress } from "../lib/app-store";
 import { searchAtlas } from "../lib/apps/search-atlas";
@@ -23,11 +24,11 @@ type Files = Record<string, string | Buffer>;
 
 export async function setup(added: AppAddress[] = [], { files = {}, connections = [], environmentId = "env_1" }: { files?: Files; connections?: Array<{ slug: string; name: string }>; environmentId?: string | null } = {}) {
   const logs = mkdtempSync(join(tmpdir(), "cli-manager-code-"));
-  const { bb, harness } = createFakePluginHost({
+  const host = createFakePluginHost({
     pluginId: "cli-manager",
     sdk: {
       threads: { send: async () => ({}) as never, get: async () => ({ environmentId }) as never },
-      environments: { get: async () => ({ hostId: "host_agent" }) as never },
+      environments: { get: async () => ({ hostId: "host_agent", path: "/work" }) as never },
       files: {
         read: async ({ path }: { path: string }) => {
           const file = files[path];
@@ -44,8 +45,19 @@ export async function setup(added: AppAddress[] = [], { files = {}, connections 
       },
     },
     appUrl: "https://bb.test",
+    agentSkillIds: ["cli-manager"],
   });
+  const { bb } = host;
+  let { harness } = host;
   hosts.push(() => harness.lifecycle.dispose());
+  // BB lets the agent go on once a tool call opens a card, and knows the call by the work it began in.
+  const call = new AsyncLocalStorage<{ opened: number }>();
+  const requestInput = bb.ui.requestInput;
+  bb.ui.requestInput = (...given) => {
+    const during = call.getStore();
+    if (during) during.opened += 1;
+    return requestInput(...given);
+  };
   const plugin = createPlugin([searchAtlas], (app) => ({ command: process.execPath, args: [STUB], env: { STUB_LOG: join(logs, app.id) } }));
   const store = createAppStore(bb.storage.experimental_directory(), []);
   for (const app of added) store.add(app);
@@ -72,9 +84,21 @@ export async function setup(added: AppAddress[] = [], { files = {}, connections 
       ((await harness.behavior.fetchHttp("POST", "/change", { headers: BROWSER, body: JSON.stringify(body) } as never)) as Response).status,
     connections: () => lines("searchatlas.connections").length,
     messages: () => harness.inspection.sdk.callsTo("threads.send").map((call) => JSON.stringify(call)),
-    restart: () => harness.lifecycle.reload(plugin),
+    async restart() {
+      ({ harness } = await harness.lifecycle.reload(plugin));
+      harness.behavior.runService("script-messages");
+    },
     cancel: (id: string) => harness.behavior.cancelInteraction(id),
     readFrom: () => harness.inspection.sdk.callsTo("files.read").map((call) => JSON.stringify(call)),
+    /** A call to one of the tools, with what the agent reads and whether BB let it go on. */
+    async tool(name: string, input: object, { threadId = "thr_1", signal = new AbortController().signal } = {}) {
+      const during = { opened: 0 };
+      const result = await call.run(during, () => harness.behavior.callAgentTool(name, input, { threadId, signal }));
+      const { content, isError = false } = typeof result === "string" ? { content: [{ type: "text" as const, text: result }] } : result;
+      return { text: content.map((part) => (part.type === "text" ? part.text : "")).join("\n"), isError, letGo: during.opened > 0 };
+    },
+    session: (threadId = "thr_1") =>
+      harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: threadId } })),
     cliIn: (cwd: string, ...argv: string[]) => harness.behavior.runCli(argv, { threadId: "thr_1", cwd } as never),
     cli: (...argv: string[]) => harness.behavior.runCli(argv, { threadId: "thr_1" } as never),
     code: (script: string, ...extra: string[]) => harness.behavior.runCli(["code", script, ...extra], { threadId: "thr_1" } as never),

@@ -14,22 +14,29 @@ const fullPath = (path: string, folder: string | undefined): string | null =>
  * may work on another machine, so BB fetches the file from the agent's own.
  */
 export async function readCallerFile(bb: BbPluginApi, ctx: { cwd?: string; threadId?: string; signal?: AbortSignal }, path: string): Promise<{ text: string; isBinary: boolean }> {
-  const wanted = fullPath(path, ctx.cwd);
-  if (!wanted) throw new PluginCliError(`"${path}" isn't a full path.`, { hint: "Give the whole path, from the root folder." });
+  let wanted = path;
   try {
-    const hostId = ctx.threadId ? await machineOf(bb, ctx.threadId) : undefined;
-    const { content, contentEncoding } = await bb.sdk.files.read({ path: wanted, ...(hostId ? { hostId } : {}), ...(ctx.signal ? { signal: ctx.signal } : {}) });
+    const workspace = ctx.threadId ? await workspaceOf(bb, ctx.threadId) : undefined;
+    // A tool call doesn't say which folder the agent is in, so its paths start at the workspace.
+    const full = fullPath(path, ctx.cwd ?? workspace?.path ?? undefined);
+    if (!full) throw new Error("it isn't a full path. Give the whole path, from the root folder.");
+    wanted = full;
+    const { content, contentEncoding } = await bb.sdk.files.read({
+      path: wanted,
+      ...(workspace ? { hostId: workspace.hostId } : {}),
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
+    });
     return { text: content, isBinary: contentEncoding === "base64" };
   } catch (error) {
     throw new PluginCliError(`${wanted} can't be read: ${messageOf(error)}`);
   }
 }
 
-async function machineOf(bb: BbPluginApi, threadId: string): Promise<string> {
+async function workspaceOf(bb: BbPluginApi, threadId: string) {
   const { environmentId } = await bb.sdk.threads.get({ threadId });
   // Without this, BB would read the file on its own machine.
   if (!environmentId) throw new Error("this thread has no machine of its own to read files from. Give the script in quotes instead.");
-  return (await bb.sdk.environments.get({ environmentId })).hostId;
+  return await bb.sdk.environments.get({ environmentId });
 }
 
 /** A list or an object arrives as itself, and anything else as text. */

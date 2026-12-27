@@ -198,6 +198,7 @@ test("agents hear what a converted app was called before", async () => {
   await world.change({ do: "convert", connection: "mcpc_acme_personal" });
   const told = world.harness.inspection.registrations.instructionProvider!({ threadId: "thr_1", projectId: "proj_1" });
   expect(told).toContain("before that the MCP connection acme_personal)");
+  expect(told).toMatch(/cli_manager_find.*cli_manager_code.*bb cli-manager find/);
 });
 
 test("two accounts at one address stay apart", async () => {

@@ -1,33 +1,41 @@
 ---
 name: cli-manager
-description: Use connected apps from the shell with `bb cli-manager`, starting with Search Atlas (SEO, keywords, rankings, backlinks, site audits, Google Ads and Meta ads, AI/LLM visibility, Google Business Profiles, content, digital PR). Use when a task needs Search Atlas or another app in CLI Manager, the user asks to connect an app that has many tools, or a chat keeps compacting and you need to know if MCP tools are the cause.
+description: Use connected apps through CLI Manager, with its `cli_manager_find` and `cli_manager_code` tools or the `bb cli-manager` command, starting with Search Atlas (SEO, keywords, rankings, backlinks, site audits, Google Ads and Meta ads, AI/LLM visibility, Google Business Profiles, content, digital PR). Use when a task needs Search Atlas or another app in CLI Manager, the user asks to connect an app that has many tools, or a chat keeps compacting and you need to know if MCP tools are the cause.
 ---
 
 # CLI Manager
 
 Do the job in one short script. It runs in a sealed box, calls the apps' tools as
-functions, and only what it returns reaches you.
+functions, and only what it returns or logs reaches you.
 
-```sh
-bb cli-manager find <words> [--app <app>]   # the tools, best match first, with the input they take
-bb cli-manager code '
-  const { rows } = await searchatlas.se_list_sites({ page_size: 50 });
-  const pages = await Promise.all(rows.map(([id]) =>
-    searchatlas.se_get_organic({ site_id: id, view: "keywords" })));
-  return pages.map((page, i) => ({ site: rows[i][1], keywords: page.total_count }));
-'
+1. `cli_manager_find({ words: "organic keywords" })` lists the tools, best match first, with the input they take. One exact tool name gives its full description.
+2. `cli_manager_code({ script })` runs a script such as this one:
+
+```js
+const { rows } = await searchatlas.se_list_sites({ page_size: 50 });
+const pages = await Promise.all(rows.map(([id]) =>
+  searchatlas.se_get_organic({ site_id: id, view: "keywords" })));
+return pages.map((page, i) => ({ site: rows[i][1], keywords: page.total_count }));
 ```
 
-- Plain JavaScript in single quotes, so use " or ` inside. No network, imports or timers.
-- Longer than a few lines, or with quotes in it? Write it to a file and run `code --file job.js`. Don't use `"$(cat job.js)"`.
-- `--data <path>` hands the script a file as `data`: JSON arrives parsed, other text as text, a picture as base64.
-- Join, filter and count in the script. Return only what you need.
+Without those tools, or when a shell suits the job better, the command does the same:
+
+```sh
+bb cli-manager find <words> [--app <app>]
+bb cli-manager code '<javascript>'                    # in single quotes, so use " or ` inside
+bb cli-manager code --file job.js --data sites.json   # for a longer script. Don't use "$(cat job.js)"
+```
+
+- Plain JavaScript. No network, imports or timers.
+- `data` (`--data`) hands the script a file as `data`: JSON arrives parsed, other text as text, a picture as base64. In the tool, a path starts at the workspace folder.
+- Join, filter and count in the script. Return only what you need, and log little: `console.log` reaches you too.
 - Not sure what a tool gives back? First run `return shape(await app.tool({…}))`.
 - `await Promise.all([…])` runs calls together, four at a time.
-- An answer that is too long to print is saved, and you get its shape and an id. Work on it with `code 'return data.…' --data <id>`. Don't run the call again.
-- Also there: `find("words")`, `sleep(ms)`, `console.log`, and `apps["short-name"]` for any app.
-- `bb cli-manager show <app> <tool>` has a tool's full description. `list` shows the apps.
-- For one simple call: `bb cli-manager run <app> <tool> --args '<json>'`.
+- An answer that is too long to print is saved, and you get its shape and an id. Give that id to the next script as its `data`. Don't run the call again.
+- Also there: `find("words")`, `sleep(ms)`, and `apps["short-name"]` for any app.
+- `bb cli-manager list` shows the apps, and `bb cli-manager show <app> <tool>` a tool's full description.
+- A script run with the tool has 4 minutes, and with the command 10. Waiting for the user doesn't count.
+- For one simple call in a shell: `bb cli-manager run <app> <tool> --args '<json>'`.
 
 ## What you may do
 
@@ -46,10 +54,11 @@ meant it, ask them in the chat first.
 
 The user gets a card, and it runs only if they approve it there.
 
-- Add `--why "<one plain sentence>"` when a tool asks: what will happen, and what it costs or changes if you know.
-- Ask for all the actions together with `Promise.all`, so the user gets one card that lists them, not one card each.
-- "Isn't finished" or "Not run yet" means the card is still open. Don't run it again. You get a message in the thread when it ends; then use `bb cli-manager result <id>`.
+- Add `why` (`--why`) when a tool asks, as one plain sentence: what will happen, and what it costs or changes if you know.
+- Ask for all the actions in an app together with `Promise.all`, so the user gets one card that lists them, not one card each.
+- "Shown to the user", "isn't finished" or "Not run yet" means it isn't over. Don't run it again. Go on with other work or end your turn. The result arrives in the thread, or a message with its id for `bb cli-manager result <id>`.
 - If the user says no, stop. Don't retry, reword it, or look for another way to do it.
+- "This same script was cut off earlier" lists what was already sent. Check that, and leave it out of the script. A script that starts with `// again` runs all of it once more.
 - "Check before trying again" means the outcome is unknown. Look it up with a read tool first, since it may have worked.
 - Never answer the card yourself. An answer that doesn't come from the user's card runs nothing.
 - Don't reach the same app another way to skip the card.

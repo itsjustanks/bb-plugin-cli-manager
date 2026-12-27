@@ -1,7 +1,7 @@
 import { nameInScript } from "./box";
 
 const NOT_IN_BOX: Array<[names: string, advice: string]> = [
-  ["require module exports process Buffer fs path __dirname", "The box has no files and no Node. To give the script a file, add `--data <path>`, and it arrives as `data`."],
+  ["require module exports process Buffer fs path __dirname", "The box has no files and no Node. To give the script a file, add `--data <path>` (`data` in the tool), and it arrives as `data`."],
   ["fetch XMLHttpRequest axios WebSocket Request URL", "The box has no network. A script can only call the apps' tools."],
   ["setTimeout setInterval setImmediate", "Use `await sleep(ms)` to pause."],
 ];

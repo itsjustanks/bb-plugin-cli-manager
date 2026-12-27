@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- **Two built-in tools.** Agents search your apps with `cli_manager_find` and run a script with `cli_manager_code`, without a shell in between. Together they take about 400 tokens, and only chats with an app switched on get them. Chats that are open now get them the next time they start up. The command stays, and gives a long script more time.
+- **Your answer goes straight back.** After you approve or refuse a card, the agent gets the result itself, not a note to go and look it up.
+- **Fewer things sent twice.** When a script was cut off after it sent something, such as by a restart of BB, the agent sees what went out, and has to say so before the same script runs again.
+- An agent that waits for a script now hears about it when a restart of BB ended that script.
+- Two apps that have a tool by the same name are no longer mixed up when a script needs a reason for you.
+
 ## 0.6.0
 
 - **Better search.** `find` ranks tools by how well they match, knows that "tracker" and "tracking" are one word, and marks the tools that change something.

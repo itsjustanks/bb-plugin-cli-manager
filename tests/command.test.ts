@@ -32,7 +32,7 @@ test("a path is read from the folder the agent is in, on any kind of machine", a
   expect((await world.cliIn("/work/deep", "code", "--file", "../job.js")).stdout).toBe("1\n");
   expect((await world.cliIn("C:\\work", "code", "--file", "job.js")).stdout).toBe("2\n");
   expect((await world.cliIn("C:\\work", "code", "--file", "\\job.js")).stdout).toBe("3\n");
-  expect((await world.cli("code", "--file", "job.js")).stderr).toContain("isn't a full path");
+  expect((await world.cli("code", "--file", "job.js")).stdout).toBe("1\n"); // no folder given, so from the workspace
   const homeless = await setup([], { files, environmentId: null });
   expect((await homeless.cli("code", "--file", "/work/job.js")).stderr).toContain("no machine of its own");
   expect(homeless.readFrom()).toEqual([]);
@@ -68,6 +68,15 @@ test("a missing --why is said before anything runs", async () => {
   expect(stderr).toContain("ppc_set_remote_status asks the user first. Add --why");
   expect(world.calls()).toEqual([]);
   expect((await world.code(`return "ppc_set_remote_status"`)).stdout).toBe("ppc_set_remote_status\n"); // only named, not called
+});
+
+test("a tool isn't taken for another app's tool by the same name", async () => {
+  const world = await setup([{ id: "paid-media", name: "Paid Media", url: "https://media.test/mcp" }]);
+  await world.cli("list");
+  expect(await world.code("return (await searchatlas.get_balance()).ran")).toMatchObject({ exitCode: 0, stdout: "get_balance\n" });
+  for (const call of ["paid_media.get_balance()", 'apps["paid-media"].get_balance()'])
+    expect((await world.code(`await searchatlas.get_balance(); await ${call}`)).stderr).toContain("get_balance asks the user first");
+  expect(world.calls()).toHaveLength(1);
 });
 
 test("a name that isn't an app here says where to look", async () => {

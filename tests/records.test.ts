@@ -5,7 +5,7 @@ import { experimental_createHostEntryHarness } from "@get-bb/plugin-sdk/testing/
 import { expect, test, vi } from "vitest";
 import type { MachineUse } from "../lib/use/contract";
 import { add, createLedger, key, request } from "../lib/use/ledger";
-import { command, connection, listedTool, setupParts } from "../lib/use/names";
+import { called, command, connection, listedTool, setupParts } from "../lib/use/names";
 import { createRecords } from "../lib/use/store";
 
 const NOW = Date.now();
@@ -306,6 +306,14 @@ test("tools of a connection count for the connection, and BB's own for BB", () =
   expect(connection("mcp__bb-bridge__ballast_status")).toBe("tools\tballast_status");
   expect(connection("Bash")).toBeNull();
   expect(listedTool("web__run")).toBe(listedTool("WebSearch"));
+});
+
+test("a script counts for the app it uses, also through the tool", () => {
+  const apps = { paid_media: "paid-media" };
+  for (const name of ["cli_manager_code", "mcp__bb-bridge__cli_manager_code"]) {
+    expect(called(name, { script: "return await paid_media.get_balance()" }, apps)).toBe("apps\tcli:paid-media");
+    expect(called(name, { script: "return data.length" }, apps)).toBe("tools\tcli_manager_code");
+  }
 });
 
 test("a setup text without plugins is one part", () => {

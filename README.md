@@ -1,11 +1,11 @@
 # CLI Manager for BB
 
-Give your agents every tool in your apps through one command, and pick for each app what asks you first. For
+Give your agents every tool in your apps without filling their chats, and pick for each app what asks you first. For
 [BB](https://getbb.app).
 
 [**Install from the Marketplace**](https://getbb.app/marketplace/cli-manager) · [Quick start](#install) · [Guide](docs/guide.md) · [What’s new](CHANGELOG.md) · [MIT](LICENSE)
 
-[![Two apps on the CLI Manager page. Search Atlas asks only about risky things, and a sample app has full access. Loading all their tools would take about 365,066 tokens. The CLI Manager guide takes about 1,472.](screenshots/apps.png)](docs/guide.md)
+[![Two apps on the CLI Manager page. Search Atlas asks only about risky things, and a sample app has full access. Loading all their tools would take about 365,066 tokens. CLI Manager’s own tools and guide take about 2,207.](screenshots/apps.png)](docs/guide.md)
 
 ## Why
 
@@ -13,10 +13,9 @@ Apps share their tools with agents through **MCP**, a standard way to connect th
 tools, and a chat may load them all before it starts. That fills the chat, which has room for a fixed number of
 **tokens**: the small pieces of text a model reads.
 
-Search Atlas alone has 785 tools, which take about 356,000 tokens. The guide that replaces them takes about 1,500.
-
-With CLI Manager an agent looks up only the tools it needs, then does the job in one short script. Only the result
-goes into the chat.
+Search Atlas alone has 785 tools, which take about 356,000 tokens. CLI Manager replaces them with two: one finds the
+right tool, the other runs a short script that does the whole job. They take about 400 tokens, and only the result goes
+into the chat. A guide of about 1,800 tokens is there for when an agent needs it.
 
 | I want to… | Open |
 | --- | --- |

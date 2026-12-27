@@ -74,7 +74,7 @@ export function createApprovals(
   { directory, signal, tell, onChange }: {
     directory: string;
     signal: AbortSignal;
-    tell: (threadId: string, text: string) => Promise<void>;
+    tell: (threadId: string, text: string) => Promise<unknown>;
     onChange: () => void;
   },
 ) {
@@ -107,7 +107,7 @@ export function createApprovals(
     return entry.code.expiresAt > Date.now() && expected.length === actual.length && timingSafeEqual(expected, actual);
   }
 
-  async function askThenRun(entry: OpenRequest, card: CardText, execute: Execute) {
+  async function askThenRun(entry: OpenRequest, card: CardText, execute: Execute, stopped: AbortSignal) {
     const { request } = entry;
     const { id: requestId, threadId, tool, appName } = request;
     const shown = Object.fromEntries(Object.entries(card).map(([key, text]) => [key, showHidden(text)])) as CardText;
@@ -123,7 +123,7 @@ export function createApprovals(
           title: `${!holdsCode(entry, value) ? "Not approved" : card.always && wantsAlways(value) ? "Always allowed" : "Approved"}: ${tool}`.slice(0, 80),
         }),
       },
-      { signal },
+      { signal: stopped },
     );
 
     if (answer.outcome === "cancelled") {
@@ -151,8 +151,8 @@ export function createApprovals(
     return { tellThread: true };
   }
 
-  /** Opens a card, or joins the one already open for the same call in this thread. */
-  function ask(call: Call, appName: string, card: CardText, execute: Execute): OpenRequest {
+  /** Opens a card, or joins the one already open for the same call in this thread. It closes when `stopped` aborts. */
+  function ask(call: Call, appName: string, card: CardText, execute: Execute, stopped = signal): OpenRequest {
     const key = stableJson(call);
     const existing = open.get(key);
     if (existing) return existing;
@@ -163,11 +163,15 @@ export function createApprovals(
     onChange();
     const entry: OpenRequest = { request, waiting: 0, settled: Promise.resolve({ tellThread: false }) };
     open.set(key, entry);
-    entry.settled = askThenRun(entry, card, execute)
+    entry.settled = askThenRun(entry, card, execute, stopped)
       .catch((error: unknown) => {
-        if (request.state === "running")
-          update(request, "unknown", `Something broke while it ran. Check ${appName} before trying again. ${messageOf(error)}`);
-        else update(request, "not-run", `The card could not be shown, so nothing was run. ${messageOf(error)}`);
+        try {
+          if (request.state === "running")
+            update(request, "unknown", `Something broke while it ran. Check ${appName} before trying again. ${messageOf(error)}`);
+          else update(request, "not-run", `The card could not be shown, so nothing was run. ${messageOf(error)}`);
+        } catch {
+          // A full disk loses the record, not the answer.
+        }
         return { tellThread: true };
       })
       .finally(() => open.delete(key));
@@ -187,8 +191,8 @@ export function createApprovals(
   }
 
   /** For a script, which waits as long as it takes and tells the thread itself. */
-  async function askForScript(call: Call & { script: string }, appName: string, card: CardText, execute: Execute) {
-    const entry = ask(call, appName, card, execute);
+  async function askForScript(call: Call & { script: string }, appName: string, card: CardText, execute: Execute, stopped: AbortSignal) {
+    const entry = ask(call, appName, card, execute, stopped);
     entry.waiting += 1;
     await entry.settled;
     return entry;

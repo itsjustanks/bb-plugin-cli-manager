@@ -17,21 +17,28 @@ CLI Manager can't do.
 
 ## What agents run
 
+A chat with an app switched on has two tools. `cli_manager_find` looks up what the app can
+do, and `cli_manager_code` runs a script such as this one:
+
+```js
+const { rows } = await searchatlas.se_list_sites({ page_size: 50 });
+const found = await Promise.all(rows.map(([id]) =>
+  searchatlas.se_get_organic({ site_id: id, view: "keywords" })));
+return found.map((page, i) => ({ site: rows[i][1], keywords: page.total_count }));
+```
+
+The same is there as a command, for agents that work in a shell:
+
 ```sh
 bb cli-manager find organic keywords
-bb cli-manager code '
-  const { rows } = await searchatlas.se_list_sites({ page_size: 50 });
-  const found = await Promise.all(rows.map(([id]) =>
-    searchatlas.se_get_organic({ site_id: id, view: "keywords" })));
-  return found.map((page, i) => ({ site: rows[i][1], keywords: page.total_count }));
-'
 bb cli-manager code --file report.js --data sites.json
 ```
 
-- `find` puts the closest tools first, shows the input they take, and marks the ones that
+- A search puts the closest tools first, shows the input they take, and marks the ones that
   change something.
-- `--file` reads a longer script from a file. `--data` hands the script a file, such as a
-  list or a picture. Both are read on the machine the agent works on.
+- A script can get a file to work on, such as a list or a picture. It is read on the machine
+  the agent works on.
+- A chat gets the tools when its agent starts up. Until then it has the command.
 - An answer over 20,000 characters is saved. The agent gets its shape, and picks what it
   needs from the saved copy without calling the app again.
 
@@ -54,8 +61,13 @@ bundled skill explains the rest to agents. The plugin talks to apps through
   card**, with each action and its exact input. **Approve once** runs those and nothing
   else, so a later action asks again. **Always allow** also lets the actions it names run
   freely from then on. A no ends the script.
+- BB lets the agent go on with other work while a card is open. Your answer, or what came of
+  it, goes back to it by itself.
+- When a script was cut off after it sent something, such as by a restart, the agent sees
+  what went out, and the same script doesn't run again that day unless the agent says it should.
+- **Stop** in the chat ends a script the agent runs with its tool, and closes its card.
 - A script may work for 10 minutes, not counting the time it waits for you, and make 500
-  calls. A card shows at most 50 actions.
+  calls. Run with the tool, it has 4 minutes until its first card. A card shows at most 50 actions.
 
 The box holds the script, not the agent. An agent in BB also has a shell of its own.
 
@@ -202,7 +214,7 @@ keep a tool from every agent, set it to **Off** on the page.
 - Some apps, such as Slack, Figma and HubSpot, only let in clients they have approved, so signing in to them from here fails. The page says which ones it knows.
 - The page also lists connections in the agents' own settings on each machine, such as Claude's and Codex's. It can add those here, but not switch the originals off. It shows the command that does.
 - One sign-in at a time. A new link ends the last one.
-- Restarting BB, or reloading this plugin, closes an open card. Nothing on it runs, and the agent has to ask again.
+- Restarting BB, or reloading this plugin, closes an open card. Nothing on it runs, and the agent has to ask again. An agent that waits for a script is told. One that waits for a single `run` isn't.
 
 ## Files
 
@@ -210,6 +222,7 @@ Paths start at the root of the repository.
 
 - `server.ts`: starts it, with the built-in apps
 - `lib/plugin.ts`: the command
+- `lib/tools.ts`: the two tools
 - `lib/approvals.ts`, `app.tsx`: the card, and what happens after an answer
 - `lib/page.ts`, `lib/change.ts`, `components/page/`: the page in the sidebar
 - `components/thread-apps.tsx`: the section beside the chat

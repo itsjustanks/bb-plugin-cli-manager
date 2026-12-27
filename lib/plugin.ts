@@ -10,7 +10,7 @@ import type { NewKey } from "./change";
 import { asData, readCallerFile, type ScriptData } from "./caller-file";
 import { createChatHealth } from "./chat-health";
 import { createCode, MAX_INPUT, MAX_SAVED, reportScript } from "./code";
-import { nameInScript } from "./box";
+import { nameInScript, toolsCalled } from "./box";
 import { ConnectionError, connectTo, type CallOutcome, type ServerDefinition } from "./connection";
 import { rpcContract, type ChatHealth } from "./contract";
 import { createConverter, sameAddress } from "./convert";
@@ -23,6 +23,7 @@ import { servePage } from "./page";
 import { search } from "./search";
 import { PAGE_PATH, serveSignIn, signInLink } from "./sign-in";
 import { signature } from "./signature";
+import { CODE, FIND, registerTools } from "./tools";
 import { brief, clip, firstSentence, MAX_OUTPUT, messageOf, plainName } from "./text";
 import { createTokenUse, type NameOf } from "./token-use";
 import { unknownName, whereIs } from "./whereabouts";
@@ -86,8 +87,11 @@ export function createPlugin(
     const tell = (threadId: string, text: string) =>
       bb.sdk.threads
         .send({ threadId, mode: "auto", input: [{ type: "text", text, mentions: [] }] })
-        .then(() => {})
-        .catch((error: unknown) => bb.log.warn(`could not message ${threadId}: ${messageOf(error)}`));
+        .then(() => true)
+        .catch((error: unknown) => {
+          bb.log.warn(`could not message ${threadId}: ${messageOf(error)}`);
+          return false;
+        });
 
     const showChanges = () => bb.rpc.experimental_invalidateAll();
     /** Why each app that can't be reached can't be, when a sign-in would not fix it. */
@@ -251,9 +255,13 @@ export function createPlugin(
     };
     bb.events.on("thread.created", ({ thread }) => cover(thread.projectId));
 
+    /** The apps a chat can use right away. */
+    const readyIn = (threadId: string) => apps.list().filter((app) => apps.isOn(app.id, threadId) && savedTools(app));
+    // A chat without an app here doesn't have to carry the tools for it.
+    bb.agents.configure(({ thread }) => ({ tools: readyIn(thread.id).length > 0 ? [FIND, CODE] : [], skills: ["cli-manager"] }));
     // The skill can't name apps the user added, so tell each chat what is here.
     bb.agents.contributeInstructions(({ threadId }) => {
-      const ready = apps.list().filter((app) => apps.isOn(app.id, threadId) && savedTools(app));
+      const ready = readyIn(threadId);
       if (ready.length === 0) return null;
       // The user's own instructions may still call a converted app by its name as an MCP connection.
       const names = ready
@@ -262,7 +270,7 @@ export function createPlugin(
           return notes.length > 0 ? `${name} (${notes.join(", ")})` : name;
         })
         .join(", ");
-      return `Apps in CLI Manager: ${names}. They are not among your MCP tools. Find their tools with \`bb cli-manager find <words>\`, then do the job in one script with \`bb cli-manager code '<javascript>'\`. The cli-manager skill has the rest.`;
+      return `Apps in CLI Manager: ${names}. Your tool list doesn't have their tools. Find them with ${FIND}, then do the job in one script with ${CODE}. In a shell, \`bb cli-manager find <words>\` and \`bb cli-manager code '<javascript>'\` do the same. The cli-manager skill has the rest.`;
     });
 
     /** The app, unless the user switched it off in the thread that asks. */
@@ -355,7 +363,7 @@ export function createPlugin(
       const tool = exact(await toolsOf(app).catch(fail)) ?? exact(await refreshTools(app).catch(fail));
       if (tool) return tool;
       const { matches } = search((savedTools(app)?.tools ?? []).map((entry) => ({ tool: entry, appName: "" })), [name], 3);
-      const closest = matches.length > 0 ? `The closest: ${matches.map((match) => match.tool.name).join(", ")}.` : "Use `bb cli-manager find <words>`.";
+      const closest = matches.length > 0 ? `The closest: ${matches.map((match) => match.tool.name).join(", ")}.` : "Search for it first.";
       throw new PluginCliError(`${app.name} has no tool named "${name}". ${closest}`);
     }
     const callIn = (app: App) => (tool: string, args: Record<string, unknown>) => connect(app).call(tool, args, CALL_TIMEOUT);
@@ -385,7 +393,7 @@ export function createPlugin(
       const found = connections.filter(({ slug, name }) => words.some((word) => word.length > 2 && `${slug} ${name}`.toLowerCase().includes(word.toLowerCase())));
       const here = apps.list().filter(({ id }) => apps.isOn(id, threadId)).map(({ name }) => name).join(", ");
       return [
-        `Searched: ${here}.`,
+        here ? `Searched: ${here}.` : "No app is connected and switched on in this thread.",
         ...(found.length > 0 ? [`BB's MCP connections with that name, which you use through your MCP tools: ${found.map(({ name }) => name).join(", ")}.`] : []),
       ];
     }
@@ -452,8 +460,8 @@ export function createPlugin(
         .list()
         .filter((app) => apps.isOn(app.id, threadId))
         .flatMap((app) => {
-          const calls = (name: string) => [`.${name}(`, `["${name}"](`, `['${name}'](`, `[\`${name}\`](`].some((call) => script.includes(call));
-          const named = (savedTools(app)?.tools ?? []).filter(({ name }) => calls(name));
+          const called = toolsCalled(script, app.id);
+          const named = called.size === 0 ? [] : (savedTools(app)?.tools ?? []).filter(({ name }) => called.has(name));
           return named.filter((tool) => ruleOf(tool, app, apart(app)) === "asks").map(({ name }) => name);
         });
 
@@ -494,6 +502,77 @@ export function createPlugin(
       targetOf,
       adviceOn,
       tell,
+    });
+
+    // ---- what the command and the tools share ------------------------------
+
+    async function findText(words: string[], app: string | undefined, threadId: string | undefined): Promise<string> {
+      const { matches, total, unknown, missed } = await lookFor(words, app, threadId, SHOWN);
+      const labels = matches.map(({ app, tool }) => ruleLabel(tool, app));
+      const isAlike = labels.length > 1 && new Set(labels).size === 1;
+      const lines = matches.map(({ app, tool }, index) => {
+        const marks = [isAlike ? "" : labels[index], labels[index] === RULES.free && isMarked(tool) ? "changes something" : ""].filter(Boolean);
+        const label = marks.length > 0 ? `  [${marks.join(", ")}]` : "";
+        const call = signature(nameInScript(app.id), tool);
+        // The best few show their input. The others are there to be looked up by name.
+        return index < SHOWN_IN_FULL ? `${call}${label}\n  ${summaryOf(tool)}` : `${call.slice(0, call.indexOf("("))}${label}  ${clipLine(summaryOf(tool), 90)}`;
+      });
+      if (isAlike) lines.unshift(`Each of these: ${labels[0]}.`);
+      if (matches.length > 0 && unknown.length > 0) lines.unshift(`No tool says anything about ${unknown.map((word) => `"${word}"`).join(" or ")}. These match the rest:`);
+      if (total === 0) lines.push("No tools match. Try other words.", ...(await elsewhere(words, threadId)));
+      if (total > matches.length) lines.push(`${total - matches.length} more. Add a word to narrow it.`);
+      return [...lines, ...missed].join("\n");
+    }
+
+    async function showText(app: App, name: string): Promise<string> {
+      const { tool, rule } = await findAny(app, name);
+      return [
+        `${app.id} ${tool.name}`,
+        isMarked(tool) && rule.startsWith("Runs freely") ? `${rule}. It changes something, so only use it when the user's own request calls for it` : rule,
+        tool.description,
+        `In a script: ${signature(nameInScript(app.id), tool)}`,
+        `Input: ${JSON.stringify(tool.inputSchema ?? {}, null, 2)}`,
+      ].join("\n\n");
+    }
+
+    /** Checks a script and what it works on, then runs it. */
+    async function runCode(
+      given: { script: string; data?: string; why?: string },
+      ctx: { cwd?: string; threadId?: string; signal?: AbortSignal },
+      options: { wait: number; isTool?: boolean },
+    ) {
+      const { script, why } = given;
+      if (!script.trim()) throw new PluginCliError("The script is empty.");
+      if (script.length > MAX_SCRIPT)
+        throw new PluginCliError(`That script is longer than ${MAX_SCRIPT} characters. Put what it works on in a file and add \`--data <path>\` (\`data\` in the tool). The script gets it as \`data\`.`);
+      const data = given.data === undefined ? undefined : await dataFrom(given.data, ctx);
+      // Said before anything runs, so the lookups don't have to run twice.
+      const asking = why?.trim() ? [] : asksIn(script, ctx.threadId);
+      if (asking.length > 0) needsUser(ctx.threadId, undefined, asking.join(", "));
+      return await code.runScript(script, ctx, { ...options, why, data });
+    }
+
+    registerTools(bb, {
+      async find(words, app, threadId) {
+        const name = words.trim();
+        if (!name) throw new PluginCliError("Say what to look for.");
+        const chosen = app ? [await appNamed(app, threadId)] : apps.list().filter(({ id }) => apps.isOn(id, threadId));
+        const exact = chosen.filter((app) => savedTools(app)?.tools.some((tool) => tool.name === name));
+        if (exact.length === 0) return await findText(name.split(/\s+/), app, threadId);
+        const shown = await onEach(exact, (app) => showText(app, name));
+        const text = shown.map(({ result, error }) => result ?? error).join("\n\n");
+        if (shown.some(({ result }) => result)) return text;
+        throw new PluginCliError(text);
+      },
+      code: runCode,
+    });
+
+    // Runs once BB is ready for it.
+    bb.background.service("script-messages", {
+      async start(stopped) {
+        await code.tellOwed();
+        if (!stopped.aborted) await new Promise((resolve) => stopped.addEventListener("abort", resolve, { once: true }));
+      },
     });
 
     // ---- changes to the manager itself: the user decides these too ---------
@@ -564,39 +643,14 @@ export function createPlugin(
             positionals: [{ name: "words", description: "Words to look for", required: true, variadic: true }],
             options: { app: { type: "string", description: "Only look in this app" } },
             async run({ positionals, options }, ctx) {
-              const { matches, total, unknown, missed } = await lookFor(positionals.words, options.app, ctx.threadId, SHOWN);
-              const labels = matches.map(({ app, tool }) => ruleLabel(tool, app));
-              const isAlike = labels.length > 1 && new Set(labels).size === 1;
-              const lines = matches.map(({ app, tool }, index) => {
-                const marks = [isAlike ? "" : labels[index], labels[index] === RULES.free && isMarked(tool) ? "changes something" : ""].filter(Boolean);
-                const label = marks.length > 0 ? `  [${marks.join(", ")}]` : "";
-                const call = signature(nameInScript(app.id), tool);
-                // The best few show their input. The others are there to be looked up by name.
-                return index < SHOWN_IN_FULL ? `${call}${label}\n  ${summaryOf(tool)}` : `${call.slice(0, call.indexOf("("))}${label}  ${clipLine(summaryOf(tool), 90)}`;
-              });
-              if (isAlike) lines.unshift(`Each of these: ${labels[0]}.`);
-              if (matches.length > 0 && unknown.length > 0) lines.unshift(`No tool says anything about ${unknown.map((word) => `"${word}"`).join(" or ")}. These match the rest:`);
-              if (total === 0) lines.push("No tools match. Try other words.", ...(await elsewhere(positionals.words, ctx.threadId)));
-              if (total > matches.length) lines.push(`${total - matches.length} more. Add a word to narrow it.`);
-              lines.push(...missed);
-              return out(lines.join("\n"));
+              return out(await findText(positionals.words, options.app, ctx.threadId));
             },
           }),
           show: cliCommand({
             summary: "Show what a tool does and the input it takes",
             positionals: [appName, toolName],
             async run({ positionals }, ctx) {
-              const app = await appNamed(positionals.app, ctx.threadId);
-              const { tool, rule } = await findAny(app, positionals.tool);
-              return out(
-                [
-                  `${app.id} ${tool.name}`,
-                  isMarked(tool) && rule.startsWith("Runs freely") ? `${rule}. It changes something, so only use it when the user's own request calls for it` : rule,
-                  tool.description,
-                  `In a script: ${signature(nameInScript(app.id), tool)}`,
-                  `Input: ${JSON.stringify(tool.inputSchema ?? {}, null, 2)}`,
-                ].join("\n\n"),
-              );
+              return out(await showText(await appNamed(positionals.app, ctx.threadId), positionals.tool));
             },
           }),
           code: cliCommand({
@@ -617,14 +671,8 @@ export function createPlugin(
               if ((positionals.script === undefined) === (options.file === undefined))
                 throw new PluginCliError("Give the script in single quotes, or its file with --file <path>.", { hint: "One of the two, not both." });
               const script = options.file === undefined ? positionals.script! : (await readCallerFile(bb, ctx, options.file)).text;
-              if (!script.trim()) throw new PluginCliError("The script is empty.");
-              if (script.length > MAX_SCRIPT)
-                throw new PluginCliError(`That script is longer than ${MAX_SCRIPT} characters. Put what it works on in a file and add \`--data <path>\`. The script gets it as \`data\`.`);
-              const data = options.data === undefined ? undefined : await dataFrom(options.data, ctx);
-              // Said before anything runs, so the lookups don't have to run twice.
-              const asking = options.why?.trim() ? [] : asksIn(script, ctx.threadId);
-              if (asking.length > 0) needsUser(ctx.threadId, undefined, asking.join(", "));
-              return await code.runScript(script, ctx, { ...options, data });
+              const { run } = await runCode({ script, data: options.data, why: options.why }, ctx, { wait: options.wait });
+              return reportScript(run, options.full);
             },
           }),
           run: cliCommand({
@@ -1021,7 +1069,7 @@ function fail(error: unknown): never {
 function needsUser(threadId: string | undefined, why: string | undefined, what: string): { threadId: string; why: string } {
   if (!threadId) throw new PluginCliError(`${what} needs the user's OK, so it only runs from a BB thread, where they can see the card.`);
   if (!why?.trim())
-    throw new PluginCliError(`${what} asks the user first. Add --why "<one plain sentence>" so they know what they are approving.`);
+    throw new PluginCliError(`${what} asks the user first. Add --why "<one plain sentence>" (\`why\` in the tool), so they know what they are approving.`);
   return { threadId, why: clip(why.trim(), false, 1_000) };
 }
 

@@ -72,10 +72,10 @@ export function Comparison({ data }: { data: Overview }) {
   if (!measured.length)
     return (
       <div className="space-y-2">
-        <p className="text-xs text-muted-foreground">CLI Manager guide</p>
+        <p className="text-xs text-muted-foreground">CLI Manager’s tools and guide</p>
         <p className="text-lg font-semibold tabular-nums">About {fmt(data.guideTokens)} tokens</p>
         <p className="text-xs text-muted-foreground">
-          Once an app’s tools load, you can compare how much chat space they take with this guide.
+          Once an app’s tools load, you can compare how much chat space they take with this.
         </p>
       </div>
     );
@@ -86,7 +86,7 @@ export function Comparison({ data }: { data: Overview }) {
       <figcaption className="text-muted-foreground">Estimated chat space in tokens</figcaption>
       {[
         { label: "If all tools loaded", value: full, color: "bg-muted-foreground/60" },
-        { label: "CLI Manager guide", value: data.guideTokens, color: "bg-[var(--success)]" },
+        { label: "CLI Manager’s tools and guide", value: data.guideTokens, color: "bg-[var(--success)]" },
       ].map(({ label, value, color }) => (
         <div key={label} className="space-y-1.5">
           <div className="flex justify-between gap-2">

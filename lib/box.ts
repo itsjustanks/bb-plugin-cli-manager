@@ -39,6 +39,13 @@ const aliasOf = (id: string) => {
 /** What a script calls an app: `paid-media` is `paid_media`, and an app named `new` is `apps["new"]`. */
 export const nameInScript = (id: string) => aliasOf(id) ?? `apps[${JSON.stringify(id)}]`;
 
+/** The tools a script plainly calls in one app. With the app's name in front, since another app may have a tool by the same name. */
+export function toolsCalled(script: string, id: string): Set<string> {
+  const names = [nameInScript(id), `apps["${id}"]`, `apps['${id}']`, `apps.${id}`].map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const call = new RegExp(`(?<![\\w$.])(?:${names.join("|")})(?:\\.([\\w$]+)|\\[(["'\`])([^"'\`]+)\\2\\])\\s*\\(`, "g");
+  return new Set([...script.matchAll(call)].map(([, plain, , quoted]) => plain ?? quoted!));
+}
+
 /** Node's own lock, on top of the box: read its code, and nothing else on this machine. */
 function lock(): string[] {
   if (!process.allowedNodeEnvironmentFlags.has("--permission")) return [];

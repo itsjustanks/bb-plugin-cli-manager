@@ -1,7 +1,7 @@
 {
   "name": "bb-plugin-cli-manager",
-  "version": "0.6.0",
-  "description": "Gives BB agents every tool in your apps through one command, and lets you pick what asks you first.",
+  "version": "0.7.0",
+  "description": "Gives BB agents every tool in your apps without filling their chats, and lets you pick what asks you first.",
   "license": "MIT",
   "author": "itsjustanks",
   "repository": {
@@ -27,7 +27,7 @@
   },
   "bb": {
     "name": "CLI Manager",
-    "description": "Give agents every tool in your apps through one command, and pick for each app what asks you first.",
+    "description": "Give agents every tool in your apps without filling their chats, and pick for each app what asks you first.",
     "branding": {
       "icon": "Terminal"
     },

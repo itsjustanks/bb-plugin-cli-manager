@@ -40,17 +40,18 @@ function shape(value: unknown, depth = 0): unknown {
  * An answer that is saved under `id`. One that is too long to print comes as its shape, or its
  * start, with how to read the rest without asking the app again.
  */
-export function brief(text: string, id: string, isFull: boolean): string {
+export function brief(text: string, id: string, isFull: boolean, isTool = false): string {
   if (isFull || text.length <= MAX_OUTPUT) return text;
   const data = parse(text);
   const isData = Boolean(data) && typeof data === "object";
+  const pick = isData ? "return data.…" : "return data.slice(…)";
   const start = isData ? JSON.stringify(shape(data)).slice(0, MAX_SHAPE) : text.slice(0, MAX_OUTPUT);
   return [
     isData ? `The answer has ${text.length} characters, too long to print. Its shape:` : `The first ${MAX_OUTPUT} of ${text.length} characters:`,
     start,
     "",
     "All of it is saved, so don't ask the app again. Pick out what you need, or print everything:",
-    `  bb cli-manager code '${isData ? "return data.…" : "return data.slice(…)"}' --data ${id}`,
+    isTool ? `  cli_manager_code({ script: "${pick}", data: "${id}" })` : `  bb cli-manager code '${pick}' --data ${id}`,
     `  bb cli-manager result ${id} --full`,
   ].join("\n");
 }

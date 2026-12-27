@@ -184,9 +184,9 @@ export function Home({ data }: { data: Overview }) {
               <section className="space-y-1">
                 <h3 className="font-medium text-foreground">Commands</h3>
                 <p>
-                  Agents read a short guide for <code>bb cli-manager</code> (about {fmt(data.guideTokens)} tokens). Tokens
-                  measure how much text fits in a chat. An agent looks up the tools it needs, then does the job in one short
-                  script.
+                  Agents get two small tools: one looks up what an app can do, the other runs a short script that does the
+                  whole job. With the guide they read when they need it, that takes about {fmt(data.guideTokens)} tokens.
+                  Tokens measure how much text fits in a chat. In a shell, <code>bb cli-manager</code> does the same.
                 </p>
                 <p>
                   The script runs in a sealed box with no files, internet or keys. Lookups you allowed run at once.

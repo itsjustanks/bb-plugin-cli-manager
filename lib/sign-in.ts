@@ -40,7 +40,7 @@ export function serveSignIn(
     onTools: (app: App, tools: Tool[]) => void;
     /** The app answered, but doesn't let CLI Manager sign the user in. */
     onNoSignIn: (app: App) => void;
-    tell: (threadId: string, text: string) => Promise<void>;
+    tell: (threadId: string, text: string) => Promise<unknown>;
   },
 ): void {
   let current: { app: App; attempt: AbortController; result: Promise<Tool[]> } | undefined;

@@ -232,6 +232,7 @@ const overview = z.object({
   commands: z.array(readyCommand),
   requests: z.array(pastRequest),
   /** Roughly what an agent reads to use every app here. */
+  /** What an agent carries instead of the apps' tools: two small tools, and the guide once it reads it. */
   guideTokens: z.number(),
 });
 export type Overview = z.infer<typeof overview>;
