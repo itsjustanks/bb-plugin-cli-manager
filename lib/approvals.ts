@@ -6,7 +6,7 @@ import type { CallOutcome } from "./connection";
 import { readJson, writePrivate } from "./files";
 import { isFromUser } from "./from-user";
 import { stableJson } from "./gate";
-import { clip, MAX_OUTPUT, messageOf, showHidden } from "./text";
+import { brief, clip, messageOf, showHidden } from "./text";
 
 export const CARD = "approval";
 const MINUTE = 60_000;
@@ -244,6 +244,6 @@ export function report({ id, state, text }: ApprovalRequest, isFull: boolean) {
     };
   if (state === "running")
     return { exitCode: 0, stdout: `Approved and still running. Don't run it again. Check \`bb cli-manager result ${id}\`.\n` };
-  if (state === "done") return { exitCode: 0, stdout: `${clip(text, isFull, MAX_OUTPUT, `bb cli-manager result ${id} --full`)}\n` };
-  return { exitCode: 1, stderr: `${clip(text, isFull)}\n` };
+  if (state === "done") return { exitCode: 0, stdout: `${brief(text, id, isFull)}\n` };
+  return { exitCode: 1, stderr: `${clip(text, isFull, undefined, `bb cli-manager result ${id} --full`)}\n` };
 }

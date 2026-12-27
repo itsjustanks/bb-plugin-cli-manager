@@ -7,6 +7,7 @@ import { ACCESS, createAppStore, MANAGER_ID, newApp, type Access, type App, type
 import { askBbForPass, createBbMcp, type AskForPass } from "./bb-mcp";
 import { createApprovals, report, type CardText } from "./approvals";
 import type { NewKey } from "./change";
+import { asData, readCallerFile, type ScriptData } from "./caller-file";
 import { createChatHealth } from "./chat-health";
 import { createCode, MAX_INPUT, reportScript } from "./code";
 import { nameInScript } from "./box";
@@ -16,18 +17,25 @@ import { createConverter, sameAddress } from "./convert";
 import { APPROVED_ONLY, DIRECTORY } from "./directory";
 import { createEnvCatalog } from "./env-catalog";
 import { readJson, writePrivate } from "./files";
-import { inputProblem, search, type Tool } from "./gate";
+import { inputProblem, isMarked, withDefaults, WANTS_ASKING, type Tool } from "./gate";
 import { canBeFree, createJudge, insideOf, isWrapper, ruleOf, rulesInside, setsApart, switchedOff, whyAsks, type Decision, type Rule } from "./inside";
 import { servePage } from "./page";
+import { search } from "./search";
 import { PAGE_PATH, serveSignIn, signInLink } from "./sign-in";
 import { signature } from "./signature";
-import { clip, firstSentence, messageOf, plainName } from "./text";
+import { brief, clip, firstSentence, MAX_OUTPUT, messageOf, plainName } from "./text";
 import { createTokenUse, type NameOf } from "./token-use";
+import { unknownName, whereIs } from "./whereabouts";
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 const CALL_TIMEOUT = 5 * 60_000;
 const MAX_SCRIPT = 60_000;
+/** With a picture in it, written out as text. */
+const MAX_DATA = 4_000_000;
+/** How many of the tools it finds `find` shows, and how many of those with their input. */
+const SHOWN = 10;
+const SHOWN_IN_FULL = 5;
 const MANAGER = "CLI Manager";
 
 export function createPlugin(
@@ -262,6 +270,27 @@ export function createPlugin(
       return app;
     }
 
+    /** What to do about a name in an error that isn't an app here, or null when the error is about something else. */
+    async function adviceOn(error: string, threadId: string | undefined): Promise<string | null> {
+      const name = unknownName(error);
+      if (!name) return null;
+      const all = apps.list();
+      return await whereIs(name, {
+        here: all.filter(({ id }) => apps.isOn(id, threadId)),
+        off: all.filter(({ id }) => !apps.isOn(id, threadId)),
+        connections: async () => (await mcp.list()).connections,
+      });
+    }
+    /** `usable`, with where to look when there is no such app. */
+    async function appNamed(id: string, threadId: string | undefined): Promise<App> {
+      try {
+        return usable(id, threadId);
+      } catch (error) {
+        const advice = await adviceOn(messageOf(error), threadId).catch(() => null);
+        throw advice ? new PluginCliError(messageOf(error), { hint: advice }) : error;
+      }
+    }
+
     // ---- tool lists --------------------------------------------------------
 
     const listFile = (app: App) => join(apps.folder(app.id), "tools.json");
@@ -322,8 +351,10 @@ export function createPlugin(
     async function findTool(app: App, name: string): Promise<Tool> {
       const exact = (tools: Tool[]) => tools.find((tool) => tool.name === name);
       const tool = exact(await toolsOf(app).catch(fail)) ?? exact(await refreshTools(app).catch(fail));
-      if (!tool) throw new PluginCliError(`${app.name} has no tool named "${name}".`, { hint: "Use `bb cli-manager find <words>`." });
-      return tool;
+      if (tool) return tool;
+      const { matches } = search((savedTools(app)?.tools ?? []).map((entry) => ({ tool: entry, appName: "" })), [name], 3);
+      const closest = matches.length > 0 ? `The closest: ${matches.map((match) => match.tool.name).join(", ")}.` : "Use `bb cli-manager find <words>`.";
+      throw new PluginCliError(`${app.name} has no tool named "${name}". ${closest}`);
     }
     const callIn = (app: App) => (tool: string, args: Record<string, unknown>) => connect(app).call(tool, args, CALL_TIMEOUT);
     /** Runs `job` on every app at once. An app that fails gives its error instead. */
@@ -340,11 +371,21 @@ export function createPlugin(
 
     /** Up to `limit` tools that match, in the apps this thread may use. */
     async function lookFor(words: string[], app: string | undefined, threadId: string | undefined, limit: number) {
-      const chosen = app ? [usable(app, threadId)] : apps.list().filter(({ id }) => apps.isOn(id, threadId));
+      const chosen = app ? [await appNamed(app, threadId)] : apps.list().filter(({ id }) => apps.isOn(id, threadId));
       const checked = await onEach(chosen, toolsOf);
       const entries = checked.flatMap(({ app, result = [] }) => result.map((tool) => ({ app, tool, appName: `${app.id} ${app.name}` })));
-      const { matches, total } = search(entries, words, limit);
-      return { matches, total, missed: checked.flatMap(({ app, error }) => (error ? [`Not searched: ${app.name}. ${error}`] : [])) };
+      return { ...search(entries, words, limit), missed: checked.flatMap(({ app, error }) => (error ? [`Not searched: ${app.name}. ${error}`] : [])) };
+    }
+
+    /** When nothing here matches: whether BB has a connection by one of these names. */
+    async function elsewhere(words: string[], threadId: string | undefined): Promise<string[]> {
+      const { connections } = await mcp.list();
+      const found = connections.filter(({ slug, name }) => words.some((word) => word.length > 2 && `${slug} ${name}`.toLowerCase().includes(word.toLowerCase())));
+      const here = apps.list().filter(({ id }) => apps.isOn(id, threadId)).map(({ name }) => name).join(", ");
+      return [
+        `Searched: ${here}.`,
+        ...(found.length > 0 ? [`BB's MCP connections with that name, which you use through your MCP tools: ${found.map(({ name }) => name).join(", ")}.`] : []),
+      ];
     }
 
     /** The same app as the user has it now, or undefined when it was removed or replaced. */
@@ -403,6 +444,24 @@ export function createPlugin(
       const rule = ruleOf(tool, app, apart(app));
       return rule === "inside" ? INSIDE_LABELS[insideOf(tool, app)] : RULES[rule];
     };
+    /** The tools a script names that ask whatever their input is. */
+    const asksIn = (script: string, threadId: string | undefined): string[] =>
+      apps
+        .list()
+        .filter((app) => apps.isOn(app.id, threadId))
+        .flatMap((app) => {
+          const named = (savedTools(app)?.tools ?? []).filter(({ name }) => script.includes(name) && new RegExp(`(?<![\\w-])${name.replace(/[^\w]/g, "\\$&")}(?![\\w-])`).test(script));
+          return named.filter((tool) => ruleOf(tool, app, apart(app)) === "asks").map(({ name }) => name);
+        });
+
+    /** What `--data` names: something saved by an earlier command, or a file on the agent's machine. */
+    async function dataFrom(source: string, ctx: { cwd?: string; threadId?: string; signal?: AbortSignal }): Promise<ScriptData> {
+      const saved = code.read(source) ?? approvals.read(source);
+      if (saved && saved.state !== "done") throw new PluginCliError(`${source} has no answer to use. See \`bb cli-manager result ${source}\`.`);
+      const { text, isBinary } = saved ? { text: saved.text, isBinary: false } : await readCallerFile(bb, ctx, source);
+      if (text.length > MAX_DATA) throw new PluginCliError(`${source} is too large: ${text.length} characters${isBinary ? " when written out as text" : ""}, and at most ${MAX_DATA} fit.`);
+      return isBinary ? { kind: "text", text } : asData(text, saved ? "" : source);
+    }
 
     const code = createCode({
       directory: join(directory, "scripts"),
@@ -420,6 +479,7 @@ export function createPlugin(
             app: app.id,
             tool: tool.name,
             call: signature(nameInScript(app.id), tool),
+            ...(isMarked(tool) ? { changesSomething: true } : {}),
             runsFreely: rule === "inside" ? insideOf(tool, app).replace("lookups", "only lookups") : rule === "free",
             ...(rule === "off" ? { off: true } : {}),
             about: summaryOf(tool),
@@ -429,6 +489,7 @@ export function createPlugin(
       allowAlways,
       needsUser,
       targetOf,
+      adviceOn,
       tell,
     });
 
@@ -474,8 +535,12 @@ export function createPlugin(
         commands: {
           list: cliCommand({
             summary: "List the connected apps, whether each is signed in, and what is waiting for the user",
-            async run(_input, ctx) {
-              const checked = await onEach(apps.list(), (app) => refreshTools(usable(app.id, ctx.threadId)));
+            options: { check: { type: "boolean", description: "Connect to every app now, instead of saying how it was in the last day" } },
+            async run({ options }, ctx) {
+              const checked = await onEach(apps.list(), (app) => {
+                const isStale = options.check || problems.has(app.id);
+                return (isStale ? refreshTools : toolsOf)(usable(app.id, ctx.threadId));
+              });
               const lines = checked.map(({ app, result, error }) => {
                 const isApart = apart(app);
                 const count = (rule: Rule, text: string) => {
@@ -484,7 +549,8 @@ export function createPlugin(
                 };
                 const counts = [...count("free", "run freely"), ...count("inside", "go by the action inside"), ...count("asks", "ask the user first"), ...count("off", "switched off by the user")];
                 const state = result ? `Connected. ${result.length} tools: ${counts.join(", ")}. The user set it to ${ACCESS_SAID[app.access]}.` : error;
-                return `${app.id}  ${app.name}  ${new URL(app.url).host}\n  ${state}`;
+                const inScript = nameInScript(app.id) === app.id ? "" : `  (${nameInScript(app.id)} in a script)`;
+                return `${app.id}  ${app.name}  ${new URL(app.url).host}${inScript}\n  ${state}`;
               });
               const waiting = approvals.openRequests().map(({ id, appId, tool, state }) => `  ${id}  ${appId} ${tool}  ${state}`);
               return out([...lines, ...(waiting.length > 0 ? ["Open requests:", ...waiting] : [])].join("\n"));
@@ -495,13 +561,19 @@ export function createPlugin(
             positionals: [{ name: "words", description: "Words to look for", required: true, variadic: true }],
             options: { app: { type: "string", description: "Only look in this app" } },
             async run({ positionals, options }, ctx) {
-              const { matches, total, missed } = await lookFor(positionals.words, options.app, ctx.threadId, 15);
+              const { matches, total, unknown, missed } = await lookFor(positionals.words, options.app, ctx.threadId, SHOWN);
+              const labels = matches.map(({ app, tool }) => ruleLabel(tool, app));
+              const isAlike = labels.length > 1 && new Set(labels).size === 1;
               const lines = matches.map(({ app, tool }, index) => {
-                // The best few show how a script calls them.
-                const call = index < 5 ? `\n  ${signature(nameInScript(app.id), tool)}` : "";
-                return `${app.id} ${tool.name}  [${ruleLabel(tool, app)}]${call}\n  ${summaryOf(tool)}`;
+                const marks = [isAlike ? "" : labels[index], labels[index] === RULES.free && isMarked(tool) ? "changes something" : ""].filter(Boolean);
+                const label = marks.length > 0 ? `  [${marks.join(", ")}]` : "";
+                const call = signature(nameInScript(app.id), tool);
+                // The best few show their input. The others are there to be looked up by name.
+                return index < SHOWN_IN_FULL ? `${call}${label}\n  ${summaryOf(tool)}` : `${call.slice(0, call.indexOf("("))}${label}  ${clipLine(summaryOf(tool), 90)}`;
               });
-              if (total === 0) lines.push("No tools match. Try fewer or different words.");
+              if (isAlike) lines.unshift(`Each of these: ${labels[0]}.`);
+              if (matches.length > 0 && unknown.length > 0) lines.unshift(`No tool says anything about ${unknown.map((word) => `"${word}"`).join(" or ")}. These match the rest:`);
+              if (total === 0) lines.push("No tools match. Try other words.", ...(await elsewhere(positionals.words, ctx.threadId)));
               if (total > matches.length) lines.push(`${total - matches.length} more. Add a word to narrow it.`);
               lines.push(...missed);
               return out(lines.join("\n"));
@@ -511,13 +583,14 @@ export function createPlugin(
             summary: "Show what a tool does and the input it takes",
             positionals: [appName, toolName],
             async run({ positionals }, ctx) {
-              const app = usable(positionals.app, ctx.threadId);
+              const app = await appNamed(positionals.app, ctx.threadId);
               const { tool, rule } = await findAny(app, positionals.tool);
               return out(
                 [
                   `${app.id} ${tool.name}`,
-                  rule,
+                  isMarked(tool) && rule.startsWith("Runs freely") ? `${rule}. It changes something, so only use it when the user's own request calls for it` : rule,
                   tool.description,
+                  `In a script: ${signature(nameInScript(app.id), tool)}`,
                   `Input: ${JSON.stringify(tool.inputSchema ?? {}, null, 2)}`,
                 ].join("\n\n"),
               );
@@ -525,17 +598,30 @@ export function createPlugin(
           }),
           code: cliCommand({
             summary: "Run a short JavaScript that uses any of the tools. The way to do anything with more than one call",
-            positionals: [{ name: "script", description: "The script, in one pair of single quotes. It gives back what it returns", required: true }],
+            positionals: [{ name: "script", description: "The script, in one pair of single quotes. It gives back what it returns" }],
             options: {
+              file: { type: "string", placeholder: "path", description: "Read the script from this file instead, so nothing in it needs quoting" },
+              data: {
+                type: "string",
+                placeholder: "path or id",
+                description: "Hand the script a file, or the saved answer of an earlier command, as `data`. JSON arrives parsed, other text as text, a picture as base64",
+              },
               why: { ...why, description: "One plain sentence for the user: what this does and why. Needed when it uses a tool that asks" },
               wait: { ...wait, description: "Seconds to wait before returning. The script carries on, and you get a message when it ends" },
               full,
             },
             async run({ positionals, options }, ctx) {
-              const { script } = positionals;
+              if ((positionals.script === undefined) === (options.file === undefined))
+                throw new PluginCliError("Give the script in single quotes, or its file with --file <path>.", { hint: "One of the two, not both." });
+              const script = options.file === undefined ? positionals.script! : (await readCallerFile(bb, ctx, options.file)).text;
               if (!script.trim()) throw new PluginCliError("The script is empty.");
-              if (script.length > MAX_SCRIPT) throw new PluginCliError(`That script is longer than ${MAX_SCRIPT} characters. Loop over the data instead of writing it out.`);
-              return await code.runScript(script, ctx, options);
+              if (script.length > MAX_SCRIPT)
+                throw new PluginCliError(`That script is longer than ${MAX_SCRIPT} characters. Put what it works on in a file and add \`--data <path>\`. The script gets it as \`data\`.`);
+              const data = options.data === undefined ? undefined : await dataFrom(options.data, ctx);
+              // Said before anything runs, so the lookups don't have to run twice.
+              const asking = options.why?.trim() ? [] : asksIn(script, ctx.threadId);
+              if (asking.length > 0) needsUser(ctx.threadId, undefined, asking.join(", "));
+              return await code.runScript(script, ctx, { ...options, data });
             },
           }),
           run: cliCommand({
@@ -548,11 +634,12 @@ export function createPlugin(
               full,
             },
             async run({ positionals, options }, ctx) {
-              const args = parseArgs(options.args);
-              const app = usable(positionals.app, ctx.threadId);
+              const given = parseArgs(options.args);
+              const app = await appNamed(positionals.app, ctx.threadId);
               const tool = await findTool(app, positionals.tool);
+              const args = withDefaults(tool, given);
               const problem = inputProblem(tool, args);
-              if (problem) throw new PluginCliError(problem, { hint: `See \`bb cli-manager show ${app.id} ${tool.name}\`.` });
+              if (problem) throw new PluginCliError(problem);
 
               const connection = connect(app);
               const { reason, action, about, basis, toAllow } = await judge
@@ -560,7 +647,9 @@ export function createPlugin(
                 .catch(fail);
               if (!reason) {
                 const { status, text } = await connection.call(tool.name, args, CALL_TIMEOUT, ctx.signal);
-                return status === "ok" ? out(clip(text, options.full)) : { exitCode: 1, stderr: `${clip(text, options.full)}\n` };
+                const isLong = text.length > MAX_OUTPUT && !options.full;
+                const shown = isLong ? brief(text, code.keep(ctx.threadId, text), false) : text;
+                return status === "ok" ? out(shown) : { exitCode: 1, stderr: `${shown}\n` };
               }
               const asked = needsUser(ctx.threadId, options.why, action);
               if (Buffer.byteLength(JSON.stringify(args)) > MAX_INPUT)
@@ -877,8 +966,11 @@ export function createPlugin(
   };
 }
 
-/** The first sentence that says something: some tools open with just "Read-only." */
-function summaryOf({ description }: Tool): string {
+const clipLine = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit).trimEnd()}…` : text);
+
+/** The first sentence that says something: some tools open with just "Read-only.", which `find` says in its own way. */
+function summaryOf(tool: Tool): string {
+  const description = tool.description.replace(WANTS_ASKING, "").trim().replace(/^read-only[.:]\s+/i, "");
   const first = firstSentence(description);
   const rest = description.replace(/\s+/g, " ").slice(first.length).trim();
   return first.length < 20 && rest ? `${first} ${firstSentence(rest)}` : first;

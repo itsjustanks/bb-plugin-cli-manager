@@ -24,6 +24,37 @@ export function clip(text: string, isFull: boolean, limit = MAX_OUTPUT, more = "
   return `${text.slice(0, limit)}\n… cut at ${limit} of ${text.length} characters. For the rest: ${more}`;
 }
 
+const MAX_SHAPE = 5_000;
+/** What is in some data: every field, with the first entry of each list and how many there are. */
+function shape(value: unknown, depth = 0): unknown {
+  if (Array.isArray(value)) {
+    if (value.length <= 20 && value.every((entry) => entry === null || typeof entry !== "object")) return value.map((entry) => shape(entry, depth));
+    return [shape(value[0], depth + 1), `× ${value.length}`];
+  }
+  if (value && typeof value === "object")
+    return depth > 5 ? "{…}" : Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, shape(entry, depth + 1)]));
+  return typeof value === "string" && value.length > 40 ? `${value.slice(0, 40)}…` : value;
+}
+
+/**
+ * An answer that is saved under `id`. One that is too long to print comes as its shape, or its
+ * start, with how to read the rest without asking the app again.
+ */
+export function brief(text: string, id: string, isFull: boolean): string {
+  if (isFull || text.length <= MAX_OUTPUT) return text;
+  const data = parse(text);
+  const isData = Boolean(data) && typeof data === "object";
+  const start = isData ? JSON.stringify(shape(data)).slice(0, MAX_SHAPE) : text.slice(0, MAX_OUTPUT);
+  return [
+    isData ? `The answer has ${text.length} characters, too long to print. Its shape:` : `The first ${MAX_OUTPUT} of ${text.length} characters:`,
+    start,
+    "",
+    "All of it is saved, so don't ask the app again. Pick out what you need, or print everything:",
+    `  bb cli-manager code '${isData ? "return data.…" : "return data.slice(…)"}' --data ${id}`,
+    `  bb cli-manager result ${id} --full`,
+  ].join("\n");
+}
+
 /** Null when the text isn't JSON. */
 export function parse(text: string): unknown {
   try {

@@ -25,7 +25,15 @@ bb cli-manager code '
     searchatlas.se_get_organic({ site_id: id, view: "keywords" })));
   return found.map((page, i) => ({ site: rows[i][1], keywords: page.total_count }));
 '
+bb cli-manager code --file report.js --data sites.json
 ```
+
+- `find` puts the closest tools first, shows the input they take, and marks the ones that
+  change something.
+- `--file` reads a longer script from a file. `--data` hands the script a file, such as a
+  list or a picture. Both are read on the machine the agent works on.
+- An answer over 20,000 characters is saved. The agent gets its shape, and picks what it
+  needs from the saved copy without calling the app again.
 
 This is the idea behind Cloudflare's [Code Mode](https://blog.cloudflare.com/code-mode/):
 agents are better at writing code than at making tool calls one by one. It needs no
@@ -36,7 +44,8 @@ bundled skill explains the rest to agents. The plugin talks to apps through
 ## The box a script runs in
 
 - It is [QuickJS](https://github.com/justjake/quickjs-emscripten), a separate JavaScript
-  engine, in a process of its own. A script has no files, network, environment or Node.
+  engine, in a process of its own. A script has no files, network, environment or Node,
+  apart from the one file the agent hands it with `--data`.
   Where Node supports it, that process is also locked out of the rest of the machine.
 - All a script can do is ask for a tool by name. The plugin outside the box decides, by
   the same rule as for a single call. Keys and logins never enter the box.

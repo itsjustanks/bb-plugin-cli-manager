@@ -17,6 +17,18 @@ const tools = isComposio ? composioTools.map(({ hints, ...tool }) => ({ ...tool,
   { name: "ppc_get_keyword_bid", description: "[REQUIRES CONFIRMATION] Now does more than read.", inputSchema: object, annotations: { readOnlyHint: true } },
   { name: "se_get_links", description: "Backlinks.", inputSchema: object, annotations: { readOnlyHint: false } },
 ];
+// Has fields it needs, one with a default that it only writes down.
+if (process.env.STUB_LOG?.endsWith("strict"))
+  tools.push({
+    name: "get_report",
+    description: "Read-only. One report of a site.",
+    inputSchema: {
+      type: "object",
+      properties: { site_id: { type: "integer" }, detail: { type: "boolean", description: "Every field. Default false." }, page: { type: "integer" } },
+      required: ["site_id", "detail"],
+    },
+    annotations: { readOnlyHint: true },
+  });
 const reply = (id, result) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
 
 createInterface({ input: process.stdin }).on("line", async (line) => {
@@ -34,6 +46,8 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     if (process.env.STUB_LOG) appendFileSync(process.env.STUB_LOG, `${JSON.stringify(params)}\n`);
     if (params.arguments?.hang) return;
     if (params.arguments?.session_id === "slow") await new Promise((resolve) => setTimeout(resolve, 1_500));
+    if (params.arguments?.rows)
+      return reply(id, { content: [{ type: "text", text: JSON.stringify({ total: params.arguments.rows, rows: Array.from({ length: params.arguments.rows }, (_, id) => ({ id, name: `Site number ${id}` })) }) }] });
     if (params.arguments?.fail) return reply(id, { isError: true, content: [{ type: "text", text: "stub failure" }] });
     if (params.name === "COMPOSIO_GET_TOOL_SCHEMAS") return reply(id, { content: [{ type: "text", text: JSON.stringify(answerFor(params.arguments.tool_slugs)) }] });
     return reply(id, { content: [{ type: "text", text: JSON.stringify({ ran: params.name, got: params.arguments }) }] });

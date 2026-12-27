@@ -13,13 +13,13 @@ const MEMORY = 64 * 1024 * 1024;
 const STACK = 512 * 1024;
 const MAX_SLEEP = 30_000;
 const MAX_LOG = 20_000;
-const MAX_ARGS = 200_000;
+const MAX_ARGS = 3_000_000; // a picture, written out as text
 const MAX_RESULT = 2_000_000;
 const MAX_SENT = 10_000_000;
 
 const emit = (message) => void process.stdout.write(`${JSON.stringify(message)}\n`);
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
-const { script, apps, turnMs } = JSON.parse((await lines.next()).value);
+const { script, apps, data, turnMs } = JSON.parse((await lines.next()).value);
 
 const vm = (await newQuickJSWASMModuleFromVariant(variant)).newContext();
 let deadline = Infinity;
@@ -30,7 +30,7 @@ vm.runtime.setInterruptHandler(() => Date.now() > deadline);
 // Written in the box's own language, so nothing of Node is ever handed over. A
 // script may change how these built-ins work, so none of this is trusted: the
 // functions in `host` below write every message themselves.
-const PRELUDE = `((host, appList, busyText) => {
+const PRELUDE = `((host, appList, busyText, given, isJson) => {
   const { stringify, parse } = JSON;
   const open = new Map();
   const wait = (id) => new Promise((resolve, reject) => open.set(id, { resolve, reject }));
@@ -44,6 +44,7 @@ const PRELUDE = `((host, appList, busyText) => {
     apps: new Proxy(byId, { get: (known, id) => (isName(id) ? (known[id] ??= appCalls(id)) : undefined) }),
     find: async (words, { app = "" } = {}) => wait(host.find(String(words), String(app))),
     sleep: async (ms) => wait(host.sleep(Number(ms) || 0)),
+    data: isJson ? parse(given) : given,
     shape: (value, depth = 0) => {
       const isPlain = (entry) => entry === null || typeof entry !== "object";
       if (Array.isArray(value) && value.length <= 20 && value.every(isPlain)) return value.map((entry) => globals.shape(entry, depth));
@@ -158,7 +159,7 @@ function step(job) {
 }
 
 const appList = check(vm.evalCode(`(${JSON.stringify(apps)})`));
-const made = check(vm.callFunction(check(vm.evalCode(PRELUDE, "box.js")), vm.undefined, host, appList, vm.newString(BUSY)));
+const made = check(vm.callFunction(check(vm.evalCode(PRELUDE, "box.js")), vm.undefined, host, appList, vm.newString(BUSY), data ? vm.newString(data.text) : vm.undefined, data?.kind === "json" ? vm.true : vm.false));
 const controls = { start: vm.getProp(made, "start"), answer: vm.getProp(made, "answer") };
 
 let main;

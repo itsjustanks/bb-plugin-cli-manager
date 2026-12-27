@@ -34,7 +34,7 @@ test.each([
   ["an unknown tool", "return await searchatlas.no_such_tool();", 'no tool named "no_such_tool"'],
   ["an unknown app", "return await apps.nope.anything();", "nope"],
   ["input that isn't an object", "return await searchatlas.get_balance(5);", "must be one object"],
-  ["a huge input", 'return await searchatlas.get_balance({ x: "y".repeat(300000) });', "too large"],
+  ["a huge input", 'return await searchatlas.get_balance({ x: "y".repeat(3100000) });', "too large"],
   ["huge inputs in a row", 'for (let i = 0; i < 60; i++) void searchatlas.get_balance({ x: "y".repeat(190000) }).catch((e) => console.log(e.message)); await sleep(1); throw new Error("over");', "has sent more than"],
   ["a huge result", 'return "y".repeat(3000000);', "The result is too large"],
 ])("%s stops with a reason", async (_name, script, reason) => {
@@ -86,7 +86,8 @@ test("names and inputs are written the way a script needs them", () => {
     description: "",
     inputSchema: {
       properties: {
-        page: { type: "integer" },
+        page: { type: "integer", minimum: 1 },
+        size: { type: "integer", minimum: 10, maximum: 100 },
         view: { anyOf: [{ enum: ["a", "b"] }, { type: "null" }] },
         ids: { type: "array", items: { type: "string" } },
         "odd key": { type: ["string", "null"] },
@@ -94,5 +95,5 @@ test("names and inputs are written the way a script needs them", () => {
       required: ["ids"],
     },
   };
-  expect(signature("notion", tool)).toBe('notion["get-page"]({ ids: string[], page?: integer, view?: "a" | "b", "odd key"?: string })');
+  expect(signature("notion", tool)).toBe('notion["get-page"]({ ids: string[], page?: integer, size?: integer 10 to 100, view?: "a" | "b", "odd key"?: string })');
 });

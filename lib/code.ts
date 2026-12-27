@@ -4,11 +4,12 @@ import { join } from "node:path";
 import type { App } from "./app-store";
 import type { CardText, createApprovals } from "./approvals";
 import { openBox, type Answer, type BoxMessage } from "./box";
+import type { ScriptData } from "./caller-file";
 import type { CallOutcome, Session } from "./connection";
 import { readJson, writePrivate } from "./files";
-import { inputProblem, type Tool } from "./gate";
+import { inputProblem, withDefaults, type Tool } from "./gate";
 import type { Decision } from "./inside";
-import { clip, firstSentence, messageOf, plainName } from "./text";
+import { brief, clip, firstSentence, messageOf, plainName } from "./text";
 
 const DAY = 24 * 60 * 60_000;
 const CALL_TIMEOUT = 5 * 60_000;
@@ -27,6 +28,8 @@ interface ScriptRun {
   createdAt: number;
   state: "running" | "waiting" | "done" | "failed";
   text: string;
+  /** What it printed on the way. */
+  logs?: string;
   /** Approved actions that were sent, with how each went. */
   acted: string[];
 }
@@ -63,6 +66,8 @@ export function createCode(options: {
   allowAlways: (app: App, names: string[]) => void;
   needsUser: (threadId: string | undefined, why: string | undefined, what: string) => { threadId: string; why: string };
   targetOf: (app: App) => string;
+  /** What the agent can do about an error, or null when the error says enough. */
+  adviceOn: (error: string, threadId: string | undefined) => Promise<string | null>;
   tell: (threadId: string, text: string) => Promise<void>;
 }) {
   const { directory, signal, approvals } = options;
@@ -81,7 +86,7 @@ export function createCode(options: {
   }
 
   let running = 0;
-  function start(script: string, threadId: string | undefined, why: string | undefined) {
+  function start(script: string, threadId: string | undefined, why: string | undefined, data: ScriptData | undefined) {
     running += 1;
     const run: ScriptRun = { id: randomUUID().slice(0, 8), threadId: threadId ?? null, createdAt: Date.now(), state: "running", text: "", acted: [] };
     save(run);
@@ -121,7 +126,7 @@ export function createCode(options: {
     const clock = setInterval(() => {
       if (since !== null && worked + Date.now() - since > WORK_TIME) fail(`The script ran for ${WORK_TIME / 60_000} minutes, so it was stopped. Ask for less at a time.`);
     }, 1_000);
-    const box = openBox({ script, apps: options.apps(threadId).map(({ id }) => id), onMessage: hear, onEnd: fail });
+    const box = openBox({ script, data, apps: options.apps(threadId).map(({ id }) => id), onMessage: hear, onEnd: fail });
     const stopNow = () => fail("The script was stopped.");
     stopped.addEventListener("abort", stopNow, { once: true });
 
@@ -148,11 +153,12 @@ export function createCode(options: {
       try {
         if (++calls > MAX_CALLS) return fail(`The script asked for more than ${MAX_CALLS} calls, so it was stopped. Ask for less at a time.`);
         if (message.kind === "find") return answer(message.id, { value: await options.find(message.words, message.app, threadId) });
-        const { id, args } = message;
+        const { id } = message;
         const app = options.usable(message.app, threadId);
         const key = JSON.stringify([app.id, message.tool]);
         const tool = known.get(key) ?? (await options.findTool(app, message.tool));
         known.set(key, tool);
+        const args = withDefaults(tool, message.args);
         const problem = inputProblem(tool, args);
         if (problem) throw new Error(`${tool.name}: ${problem}`);
         const decision = await options.decide(app, tool, args, (name, input) => sessionFor(app).call(name, input, CALL_TIMEOUT));
@@ -294,15 +300,20 @@ export function createCode(options: {
       return outcomes;
     }
 
-    const finished = ended.then(({ state, text }) => {
+    const finished = ended.then(async ({ state, text }) => {
       running -= 1;
       clearInterval(clock);
       stopped.removeEventListener("abort", stopNow);
       box.close();
       stop.abort();
       closeSessions();
-      const all = [logs.join("\n"), state === "failed" ? withActed(text, run.acted) : text].filter(Boolean).join("\n\n");
-      Object.assign(run, { state, text: clip(all, false, MAX_SAVED, "a script that returns less") });
+      const advice = state === "failed" ? await options.adviceOn(text, threadId).catch(() => null) : null;
+      const said = [text, advice].filter(Boolean).join("\n");
+      Object.assign(run, {
+        state,
+        logs: logs.join("\n"),
+        text: clip(state === "failed" ? withActed(said, run.acted) : said, false, MAX_SAVED, "a script that returns less"),
+      });
       try {
         save(run);
       } catch {
@@ -317,10 +328,10 @@ export function createCode(options: {
   async function runScript(
     script: string,
     ctx: { threadId?: string; signal?: AbortSignal },
-    { why, wait, full }: { why?: string; wait: number; full: boolean },
+    { why, wait, full, data }: { why?: string; wait: number; full: boolean; data?: ScriptData },
   ) {
     if (running >= MAX_OPEN) return { exitCode: 1, stderr: `${running} scripts are still open, some waiting for the user. Try again when one has ended.\n` };
-    const { run, finished, stop } = start(script, ctx.threadId, why);
+    const { run, finished, stop } = start(script, ctx.threadId, why, data);
     let timer: NodeJS.Timeout | undefined;
     const isFinished = await Promise.race([
       finished.then(() => true),
@@ -345,7 +356,14 @@ export function createCode(options: {
     return reportScript(run, full);
   }
 
-  return { runScript, read };
+  /** Saves the answer to a single call as if a script had returned it, so nobody has to ask the app twice. */
+  function keep(threadId: string | undefined, text: string): string {
+    const run: ScriptRun = { id: randomUUID().slice(0, 8), threadId: threadId ?? null, createdAt: Date.now(), state: "done", text: clip(text, false, MAX_SAVED, "a narrower call"), acted: [] };
+    save(run);
+    return run.id;
+  }
+
+  return { runScript, read, keep };
 }
 
 const withActed = (text: string, acted: string[]) =>
@@ -372,11 +390,12 @@ function sumUp(actions: Wanted[], outcomes: CallOutcome[]): CallOutcome {
   return { status: worst === "unsent" && isSent ? "error" : (worst ?? "ok"), text: text.join("\n") };
 }
 
-export function reportScript({ id, state, text }: ScriptRun, isFull: boolean) {
+export function reportScript({ id, state, text, logs }: ScriptRun, isFull: boolean) {
   if (state === "waiting" || state === "running") {
     const now = state === "waiting" ? "The user has a card in this thread to approve or refuse what it wants to do." : "It is still working.";
     return { exitCode: 0, stdout: `Script ${id} isn't finished. ${now}\nDon't run it again. You will get a message here when it ends, so carry on with other work or end your turn.\n` };
   }
-  const shown = clip(text, isFull, undefined, `return less from the script, or \`bb cli-manager result ${id} --full\``);
+  const answer = state === "done" ? brief(text, id, isFull) : clip(text, isFull, undefined, `\`bb cli-manager result ${id} --full\``);
+  const shown = [logs, answer].filter(Boolean).join("\n\n");
   return state === "done" ? { exitCode: 0, stdout: `${shown}\n` } : { exitCode: 1, stderr: `${shown}\n` };
 }

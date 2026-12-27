@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-cli-manager",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Gives BB agents every tool in your apps through one command, and lets you pick what asks you first.",
   "license": "MIT",
   "author": "itsjustanks",

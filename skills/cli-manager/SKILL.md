@@ -9,7 +9,7 @@ Do the job in one short script. It runs in a sealed box, calls the apps' tools a
 functions, and only what it returns reaches you.
 
 ```sh
-bb cli-manager find <words> [--app <app>]   # the tools, how to call them, and which ask the user
+bb cli-manager find <words> [--app <app>]   # the tools, best match first, with the input they take
 bb cli-manager code '
   const { rows } = await searchatlas.se_list_sites({ page_size: 50 });
   const pages = await Promise.all(rows.map(([id]) =>
@@ -18,10 +18,13 @@ bb cli-manager code '
 '
 ```
 
-- Plain JavaScript in single quotes, so use " or ` inside. No files, network, imports or timers.
+- Plain JavaScript in single quotes, so use " or ` inside. No network, imports or timers.
+- Longer than a few lines, or with quotes in it? Write it to a file and run `code --file job.js`. Don't use `"$(cat job.js)"`.
+- `--data <path>` hands the script a file as `data`: JSON arrives parsed, other text as text, a picture as base64.
 - Join, filter and count in the script. Return only what you need.
 - Not sure what a tool gives back? First run `return shape(await app.tool({…}))`.
 - `await Promise.all([…])` runs calls together, four at a time.
+- An answer that is too long to print is saved, and you get its shape and an id. Work on it with `code 'return data.…' --data <id>`. Don't run the call again.
 - Also there: `find("words")`, `sleep(ms)`, `console.log`, and `apps["short-name"]` for any app.
 - `bb cli-manager show <app> <tool>` has a tool's full description. `list` shows the apps.
 - For one simple call: `bb cli-manager run <app> <tool> --args '<json>'`.
@@ -33,7 +36,8 @@ they allowed, only risky things, or nothing. `find` and `show` say it for each t
 
 **No card is not a yes.** Where a tool runs freely, nobody checks after you. Send,
 publish, spend, delete, or change live ads only when the user's own request calls
-for it. If you are not sure they meant it, ask them in the chat first.
+for it. `find` marks those tools "changes something". If you are not sure they
+meant it, ask them in the chat first.
 
 - "Switched off by the user" means no agent may use that tool. Don't look for another way to do the same.
 - Never suggest more access than the user has given, unless they say the cards bother them. Then offer `bb cli-manager access risky <app> --why "..."`, or `full` if they want no cards at all. They approve it.

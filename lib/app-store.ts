@@ -116,8 +116,9 @@ export function createAppStore(directory: string, builtIn: BuiltInApp[]) {
   return {
     list: () => list(),
     folder,
+    /** By its short name, or by what a script calls it: `paid_media` is `paid-media`. */
     get(id: string): App {
-      const app = list().find((entry) => entry.id === id);
+      const app = list().find((entry) => entry.id === id.replaceAll("_", "-"));
       if (app) return app;
       throw new PluginCliError(`There is no app "${id}".`, { hint: `Connected apps: ${list().map((entry) => entry.id).join(", ")}` });
     },

@@ -163,7 +163,7 @@ function ToolList({ app, tools }: { app: PageApp; tools: PageTool[] }) {
       </div>
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <p ref={results} tabIndex={-1} role="status">
-          {count > pageSize && `${start + 1}–${end} of `}
+          {count > pageSize && `${start + 1} to ${end} of `}
           {count.toLocaleString()} {count === 1 ? "tool" : "tools"}
         </p>
         {lastPage > 0 && (

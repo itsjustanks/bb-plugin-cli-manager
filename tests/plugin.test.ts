@@ -230,8 +230,8 @@ test("the test card runs nothing", async () => {
 test("find and show say whether a tool asks", async () => {
   const world = await setup();
   const found = await world.harness.behavior.runCli(["find", "campaign"]);
-  expect(found.stdout).toMatch(/searchatlas ppc_list_campaigns {2}\[runs freely\]/);
-  expect(found.stdout).toMatch(/searchatlas ppc_set_remote_status {2}\[asks the user\]/);
+  expect(found.stdout).toMatch(/searchatlas\.ppc_list_campaigns\(\) {2}\[runs freely\]/);
+  expect(found.stdout).toMatch(/searchatlas\.ppc_set_remote_status\(\) {2}\[asks the user\]/);
   expect((await world.harness.behavior.runCli(["show", "searchatlas", "ppc_set_remote_status"])).stdout).toContain("Asks the user first");
 });
 
@@ -336,7 +336,7 @@ test("only the user gives an app more access, while making it stricter needs no 
   await approve(world);
   expect(await given).toMatchObject({ exitCode: 0, stdout: expect.stringContaining("full access") });
   for (const app of ["searchatlas", "paid-media"]) expect(await world.run("ppc_set_remote_status", {}, [], app)).toMatchObject({ exitCode: 0 });
-  expect((await world.cli("find", "campaign")).stdout).toMatch(/searchatlas ppc_set_remote_status {2}\[runs freely\]/);
+  expect((await world.cli("find", "campaign")).stdout).toMatch(/Each of these: runs freely\.[^]*searchatlas\.ppc_set_remote_status\(\)\n/);
 
   expect(await access("risky", "searchatlas")).toMatchObject({ exitCode: 0 });
   expect((await world.run("ppc_set_remote_status")).stderr).toContain("--why");
@@ -381,8 +381,8 @@ test("find looks in every app, or only the one named", async () => {
   const world = await setup();
   await addPaidMedia(world);
   const everywhere = (await world.cli("find", "balance")).stdout;
-  expect(everywhere).toMatch(/searchatlas get_balance {2}\[runs freely\]/);
-  expect(everywhere).toMatch(/paid-media get_balance {2}\[asks the user\]/);
+  expect(everywhere).toMatch(/searchatlas\.get_balance\(\) {2}\[runs freely\]/);
+  expect(everywhere).toMatch(/paid_media\.get_balance\(\) {2}\[asks the user\]/);
   expect((await world.cli("find", "balance", "--app", "paid-media")).stdout).not.toContain("searchatlas");
 });
 

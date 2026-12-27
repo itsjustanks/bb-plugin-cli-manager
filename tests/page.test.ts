@@ -77,7 +77,7 @@ test("an address becomes a command, and an app without a login is ready at once"
   await vi.waitFor(async () => expect((await world.overview()).apps[0]).toMatchObject({ id: "paid-media", tools: { total: 8, free: 0 } }), {
     timeout: 10_000,
   });
-  expect((await world.cli("find", "balance", "--app", "paid-media")).stdout).toContain("paid-media get_balance");
+  expect((await world.cli("find", "balance", "--app", "paid-media")).stdout).toContain("paid_media.get_balance()");
 });
 
 test.each([

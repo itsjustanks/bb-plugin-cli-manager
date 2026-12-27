@@ -18,11 +18,31 @@ afterEach(async () => {
   for (const dispose of hosts.splice(0)) await dispose();
 });
 
-export async function setup(added: AppAddress[] = []) {
+/** Files on the agent's machine, by their full path. */
+type Files = Record<string, string | Buffer>;
+
+export async function setup(added: AppAddress[] = [], { files = {}, connections = [] }: { files?: Files; connections?: Array<{ slug: string; name: string }> } = {}) {
   const logs = mkdtempSync(join(tmpdir(), "cli-manager-code-"));
   const { bb, harness } = createFakePluginHost({
     pluginId: "cli-manager",
-    sdk: { threads: { send: async () => ({}) as never } },
+    sdk: {
+      threads: { send: async () => ({}) as never, get: async () => ({ environmentId: "env_1" }) as never },
+      environments: { get: async () => ({ hostId: "host_agent" }) as never },
+      files: {
+        read: async ({ path }: { path: string }) => {
+          const file = files[path];
+          if (file === undefined) throw new Error("no such file");
+          return (typeof file === "string" ? { content: file, contentEncoding: "utf8" } : { content: file.toString("base64"), contentEncoding: "base64" }) as never;
+        },
+      },
+      plugins: {
+        callRpc: async ({ method }: { method: string }) => {
+          if (method !== "connections.list") throw new Error(`${method} isn't here`);
+          const listed = connections.map((connection, index) => ({ id: `con_${index}`, url: "https://apps.test/mcp", enabled: true, homeProjectId: null, headerNames: [], projects: [], ...connection }));
+          return { connections: listed, projects: [] } as never;
+        },
+      },
+    },
     appUrl: "https://bb.test",
   });
   hosts.push(() => harness.lifecycle.dispose());
@@ -54,6 +74,7 @@ export async function setup(added: AppAddress[] = []) {
     messages: () => harness.inspection.sdk.callsTo("threads.send").map((call) => JSON.stringify(call)),
     restart: () => harness.lifecycle.reload(plugin),
     cancel: (id: string) => harness.behavior.cancelInteraction(id),
+    readFrom: () => harness.inspection.sdk.callsTo("files.read").map((call) => JSON.stringify(call)),
     cli: (...argv: string[]) => harness.behavior.runCli(argv, { threadId: "thr_1" } as never),
     code: (script: string, ...extra: string[]) => harness.behavior.runCli(["code", script, ...extra], { threadId: "thr_1" } as never),
     async approve(always = false) {

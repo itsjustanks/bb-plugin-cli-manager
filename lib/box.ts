@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import type { ScriptData } from "./caller-file";
 import { parse } from "./text";
 
 const BOX = fileURLToPath(new URL("../box.mjs", import.meta.url));
@@ -27,7 +28,7 @@ export type BoxMessage = z.infer<typeof message>;
 export type Answer = { value: unknown } | { error: string };
 
 const TAKEN = new Set(
-  ("apps find sleep shape console await break case catch class const continue debugger default delete do else enum eval export extends false finally for " +
+  ("apps data find sleep shape console await break case catch class const continue debugger default delete do else enum eval export extends false finally for " +
     "function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try " +
     "typeof undefined var void while with yield arguments async escape unescape globalThis performance").split(" "),
 );
@@ -57,6 +58,7 @@ function lock(): string[] {
 export function openBox(options: {
   script: string;
   apps: string[];
+  data?: ScriptData;
   onMessage: (message: BoxMessage) => void;
   onEnd: (problem: string) => void;
 }) {
@@ -88,7 +90,7 @@ export function openBox(options: {
 
   const write = (value: unknown) => child.stdin.write(`${JSON.stringify(value)}\n`);
   let answers = 0;
-  write({ script: options.script, apps: options.apps.map((id) => ({ id, alias: aliasOf(id) })), turnMs: TURN });
+  write({ script: options.script, apps: options.apps.map((id) => ({ id, alias: aliasOf(id) })), data: options.data, turnMs: TURN });
   return {
     answer(id: number, answer: Answer) {
       answers += 1;

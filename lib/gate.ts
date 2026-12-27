@@ -1,3 +1,5 @@
+import { inputOf } from "./signature";
+
 export interface Tool {
   name: string;
   description: string;
@@ -32,13 +34,33 @@ export function reasonToAsk(tool: Tool, lookups: ReadonlySet<string>): string | 
   return UNCLEAR;
 }
 
+/** What an app says it uses when an input is left out, or undefined. */
+function defaultOf(field: unknown): unknown {
+  if (!field || typeof field !== "object") return undefined;
+  const { default: value, type, description } = field as { default?: unknown; type?: unknown; description?: unknown };
+  if (value !== undefined && value !== null) return value;
+  // Some apps only write it down: "Default false."
+  const said = type === "boolean" && typeof description === "string" ? /\bdefaults?(?: to| is|:)? (true|false)\b/i.exec(description)?.[1] : undefined;
+  return said ? said.toLowerCase() === "true" : undefined;
+}
+
+/** The input with every required field that was left out and has a default. The card shows these too. */
+export function withDefaults({ inputSchema }: Tool, args: Record<string, unknown>): Record<string, unknown> {
+  const { properties = {}, required = [] } = inputSchema ?? {};
+  const added = required.flatMap((key) => {
+    const value = key in args ? undefined : defaultOf(properties[key]);
+    return value === undefined ? [] : [[key, value] as const];
+  });
+  return added.length > 0 ? { ...args, ...Object.fromEntries(added) } : args;
+}
+
 /** A problem to report before anyone is asked to approve a call that cannot work. */
 export function inputProblem(tool: Tool, args: Record<string, unknown>): string | null {
   const { properties = {}, required = [], additionalProperties } = tool.inputSchema ?? {};
   const missing = required.filter((key) => !(key in args));
-  if (missing.length > 0) return `Missing input: ${missing.join(", ")}`;
+  if (missing.length > 0) return `Missing input: ${missing.join(", ")}. It takes ${inputOf(tool)}`;
   const unknown = additionalProperties === false ? Object.keys(args).filter((key) => !(key in properties)) : [];
-  return unknown.length > 0 ? `Unknown input: ${unknown.join(", ")}` : null;
+  return unknown.length > 0 ? `Unknown input: ${unknown.join(", ")}. It takes ${inputOf(tool)}` : null;
 }
 
 /** JSON with sorted keys, so the same call always gives the same text. */
@@ -48,21 +70,4 @@ export function stableJson(value: unknown): string {
       ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : 1)))
       : entry,
   );
-}
-
-/** Up to `limit` tools, best match first. Every word must appear in the tool or its app's name. */
-export function search<Entry extends { tool: Tool; appName: string }>(entries: Entry[], words: string[], limit: number) {
-  const wanted = words.flatMap((word) => word.toLowerCase().split(/\s+/)).filter(Boolean);
-  const scored = entries
-    .map((entry) => {
-      const name = entry.tool.name.toLowerCase();
-      const text = `${entry.appName} ${name} ${entry.tool.description}`.toLowerCase();
-      const score = wanted.every((word) => text.includes(word))
-        ? 1 + wanted.filter((word) => name.includes(word)).length * 10
-        : 0;
-      return { entry, score };
-    })
-    .filter(({ score }) => score > 0)
-    .sort((a, b) => b.score - a.score || a.entry.tool.name.localeCompare(b.entry.tool.name));
-  return { matches: scored.slice(0, limit).map(({ entry }) => entry), total: scored.length };
 }
