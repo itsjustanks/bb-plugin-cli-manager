@@ -1,7 +1,7 @@
 {
   "name": "bb-plugin-cli-manager",
-  "version": "0.5.0",
-  "description": "Lets BB agents use all your apps from one short script in a sealed box, and lets you decide what asks you first.",
+  "version": "0.5.1",
+  "description": "Gives BB agents every tool in your apps through one command, and lets you pick what asks you first.",
   "license": "MIT",
   "author": "itsjustanks",
   "repository": {
@@ -15,6 +15,10 @@
     "mcp",
     "code-mode",
     "approvals",
+    "permissions",
+    "token-usage",
+    "composio",
+    "zapier",
     "search-atlas"
   ],
   "engines": {
@@ -23,7 +27,7 @@
   },
   "bb": {
     "name": "CLI Manager",
-    "description": "Agents use all your apps from one short script. Reviewed lookups run at once, and you approve everything else first.",
+    "description": "Give agents every tool in your apps through one command, and pick for each app what asks you first.",
     "branding": {
       "icon": "Terminal"
     },
@@ -32,7 +36,18 @@
     "app": "./app.tsx"
   },
   "bbMarketplace": {
-    "category": "command-line"
+    "category": "command-line",
+    "secondaryCategories": [
+      "token-usage-and-limits"
+    ],
+    "screenshots": [
+      "./screenshots/apps.png",
+      "./screenshots/access.png",
+      "./screenshots/approve.png",
+      "./screenshots/convert.png",
+      "./screenshots/tokens.png",
+      "./screenshots/chat.png"
+    ]
   },
   "dependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",

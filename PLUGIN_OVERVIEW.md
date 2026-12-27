@@ -1,7 +1,9 @@
-Apps share their tools with agents through MCP. One app can have hundreds, and a
-chat may load them all before it starts. CLI Manager turns your apps into one
-command. An agent looks up only the tools it needs, then does the job in one short
-script, and only the result goes into the chat.
+Apps share their tools with agents through MCP, a standard way to connect the two. One
+app can have hundreds of tools, and a chat may load them all before it starts. Search
+Atlas alone has 785, which take about 356,000 tokens, the small pieces of text a model
+reads. The CLI Manager guide that replaces them takes about 1,500. An agent looks up only
+the tools it needs, does the job in one short script, and only the result goes into the
+chat.
 
 ## What you get
 
@@ -26,8 +28,9 @@ script, and only the result goes into the chat.
 - **You decide what asks you.** For each app, pick **Ask about everything**, **Ask only
   about risky things** or **Full access**, which works like a normal MCP connection.
   Set any tool apart: runs freely, asks you, or off. A new app starts by asking.
-- **Cards you can read.** A card shows what will run, with the exact input. Approve it
-  once, or press **Always allow** so it doesn't ask again.
+- **Cards you can read.** A card shows what will run, with the exact input. **Approve
+  once** runs only that. **Always allow** also lets every agent use that tool without
+  asking from then on, with any input.
 - **It looks inside Composio and Zapier.** These run hundreds of apps through a few
   tools. CLI Manager reads the action in each call, so reading your email can run at
   once while sending one still asks.
