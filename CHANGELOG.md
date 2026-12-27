@@ -6,7 +6,8 @@
 - **Scripts from a file.** `code --file job.js` runs a longer script without quoting trouble, and `--data` hands it a file, such as a list or a picture.
 - **Long answers are saved.** Agents get the shape and work on the saved copy. Before, they were told to run the same call again.
 - **Errors that help.** A wrong name comes with the closest ones, missing input says what the tool takes, and an app that lives in BB's MCP connections is named as one.
-- A script that will need your OK says so before it runs anything, if it forgot to say why.
+- A script that plainly calls a tool that asks is told to add its reason before anything runs, not halfway.
+- A flag that deletes or sends by default now counts, even when the agent leaves it out.
 - `list` answers at once from what it knows. `list --check` connects to every app.
 - Cleaner labels in the marketplace pictures.
 

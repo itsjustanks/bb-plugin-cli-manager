@@ -1,6 +1,6 @@
 import type { App } from "./app-store";
 import type { CallOutcome } from "./connection";
-import { inputProblem, isMarked, reasonToAsk, stableJson, UNCLEAR, WANTS_ASKING, type Tool } from "./gate";
+import { inputProblem, isMarked, reasonToAsk, stableJson, statedDefaults, UNCLEAR, WANTS_ASKING, type Tool } from "./gate";
 import { hasChange, isLookupName, onlyLooksUp } from "./lookup";
 import { ADS, ANYTHING, costs, riskIn, riskInName, showsSecret, switchesIn } from "./risk";
 import { plainName } from "./text";
@@ -339,7 +339,7 @@ export function createJudge(apart: (app: App) => boolean = (app) => app.asks.siz
     if (WANTS_ASKING.test(tool.description)) return APP_ASKS;
     if (app.lookups.has(name)) return null;
     if (mode === "risky") return riskIn(action, tool, args, toolkit);
-    if (switchesIn(args).some(hasChange) || !onlyLooksUp(action, tool.description) || ALSO_ACTS.test(tool.description)) return riskOf(name);
+    if (switchesIn({ ...statedDefaults(tool), ...args }).some(hasChange) || !onlyLooksUp(action, tool.description) || ALSO_ACTS.test(tool.description)) return riskOf(name);
     if (mode === "ask") return NOT_YET;
     if (costs(toolkit, tool.description)) return COSTS;
     if (showsSecret(action, tool.description)) return "May show a password or key";

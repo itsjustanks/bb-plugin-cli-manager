@@ -19,7 +19,8 @@ const MAX_CALLS = 500;
 const AT_ONCE = 4;
 export const MAX_INPUT = 40_000;
 const MAX_ON_CARD = 50;
-const MAX_SAVED = 2_000_000;
+/** More than a script can return. */
+export const MAX_SAVED = 4_000_000;
 const MAX_OPEN = 12;
 
 interface ScriptRun {
@@ -274,6 +275,7 @@ export function createCode(options: {
         const problem = await options.changedSince(app, tool, args, decision, threadId);
         if (problem) return actions.map(() => ({ status: "unsent", text: problem }));
       }
+      if (stopped.aborted) return actions.map(() => ({ status: "unsent", text: STOPPED }));
       if (toAllow.length > 0) options.allowAlways(app, toAllow);
       const outcomes: CallOutcome[] = [];
       for (const { tool, args, decision } of actions) {
@@ -282,7 +284,8 @@ export function createCode(options: {
           continue;
         }
         // The user may switch something off halfway.
-        const problem = outcomes.length > 0 ? await options.changedSince(app, tool, args, decision, threadId) : null;
+        const changed = outcomes.length > 0 ? await options.changedSince(app, tool, args, decision, threadId) : null;
+        const problem = stopped.aborted ? STOPPED : changed;
         if (problem) {
           outcomes.push({ status: "unsent", text: problem });
           continue;
@@ -356,9 +359,9 @@ export function createCode(options: {
     return reportScript(run, full);
   }
 
-  /** Saves the answer to a single call as if a script had returned it, so nobody has to ask the app twice. */
+  /** Saves the answer to a single call, up to `MAX_SAVED`, as if a script had returned it, so nobody has to ask the app twice. */
   function keep(threadId: string | undefined, text: string): string {
-    const run: ScriptRun = { id: randomUUID().slice(0, 8), threadId: threadId ?? null, createdAt: Date.now(), state: "done", text: clip(text, false, MAX_SAVED, "a narrower call"), acted: [] };
+    const run: ScriptRun = { id: randomUUID().slice(0, 8), threadId: threadId ?? null, createdAt: Date.now(), state: "done", text, acted: [] };
     save(run);
     return run.id;
   }
@@ -369,6 +372,7 @@ export function createCode(options: {
 const withActed = (text: string, acted: string[]) =>
   acted.length > 0 ? `${text}\n\nAlready sent before it stopped:\n${acted.map((line) => `- ${line}`).join("\n")}\nDon't do these again without checking.` : text;
 const SAID = { ok: "done", error: "the app answered with an error", unknown: "sent, but no clear answer" } as const;
+const STOPPED = "Not sent, because the script was stopped.";
 const UNCLEAR = "It was sent but gave no clear answer, so it may have worked. Check before trying again.";
 
 function cardInput(actions: Wanted[]): string {

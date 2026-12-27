@@ -9,7 +9,7 @@ import { createApprovals, report, type CardText } from "./approvals";
 import type { NewKey } from "./change";
 import { asData, readCallerFile, type ScriptData } from "./caller-file";
 import { createChatHealth } from "./chat-health";
-import { createCode, MAX_INPUT, reportScript } from "./code";
+import { createCode, MAX_INPUT, MAX_SAVED, reportScript } from "./code";
 import { nameInScript } from "./box";
 import { ConnectionError, connectTo, type CallOutcome, type ServerDefinition } from "./connection";
 import { rpcContract, type ChatHealth } from "./contract";
@@ -33,6 +33,8 @@ const CALL_TIMEOUT = 5 * 60_000;
 const MAX_SCRIPT = 60_000;
 /** With a picture in it, written out as text. */
 const MAX_DATA = 4_000_000;
+/** How long an error may wait for advice about it. */
+const ADVICE_TIME = 3_000;
 /** How many of the tools it finds `find` shows, and how many of those with their input. */
 const SHOWN = 10;
 const SHOWN_IN_FULL = 5;
@@ -265,8 +267,8 @@ export function createPlugin(
 
     /** The app, unless the user switched it off in the thread that asks. */
     function usable(id: string, threadId: string | undefined): App {
-      const app = apps.get(id);
-      if (!apps.isOn(id, threadId)) throw new PluginCliError(`The user switched ${app.name} off in this thread, so don't use it here.`);
+      const app = apps.get(id); // which may go by its name in a script
+      if (!apps.isOn(app.id, threadId)) throw new PluginCliError(`The user switched ${app.name} off in this thread, so don't use it here.`);
       return app;
     }
 
@@ -278,7 +280,7 @@ export function createPlugin(
       return await whereIs(name, {
         here: all.filter(({ id }) => apps.isOn(id, threadId)),
         off: all.filter(({ id }) => !apps.isOn(id, threadId)),
-        connections: async () => (await mcp.list()).connections,
+        connections: () => soon(mcp.list().then(({ connections }) => connections), []),
       });
     }
     /** `usable`, with where to look when there is no such app. */
@@ -379,7 +381,7 @@ export function createPlugin(
 
     /** When nothing here matches: whether BB has a connection by one of these names. */
     async function elsewhere(words: string[], threadId: string | undefined): Promise<string[]> {
-      const { connections } = await mcp.list();
+      const connections = await soon(mcp.list().then((listed) => listed.connections), []);
       const found = connections.filter(({ slug, name }) => words.some((word) => word.length > 2 && `${slug} ${name}`.toLowerCase().includes(word.toLowerCase())));
       const here = apps.list().filter(({ id }) => apps.isOn(id, threadId)).map(({ name }) => name).join(", ");
       return [
@@ -444,13 +446,14 @@ export function createPlugin(
       const rule = ruleOf(tool, app, apart(app));
       return rule === "inside" ? INSIDE_LABELS[insideOf(tool, app)] : RULES[rule];
     };
-    /** The tools a script names that ask whatever their input is. */
+    /** The tools a script plainly calls that ask whatever their input is. The rest is found out when it runs. */
     const asksIn = (script: string, threadId: string | undefined): string[] =>
       apps
         .list()
         .filter((app) => apps.isOn(app.id, threadId))
         .flatMap((app) => {
-          const named = (savedTools(app)?.tools ?? []).filter(({ name }) => script.includes(name) && new RegExp(`(?<![\\w-])${name.replace(/[^\w]/g, "\\$&")}(?![\\w-])`).test(script));
+          const calls = (name: string) => [`.${name}(`, `["${name}"](`, `['${name}'](`, `[\`${name}\`](`].some((call) => script.includes(call));
+          const named = (savedTools(app)?.tools ?? []).filter(({ name }) => calls(name));
           return named.filter((tool) => ruleOf(tool, app, apart(app)) === "asks").map(({ name }) => name);
         });
 
@@ -647,8 +650,8 @@ export function createPlugin(
                 .catch(fail);
               if (!reason) {
                 const { status, text } = await connection.call(tool.name, args, CALL_TIMEOUT, ctx.signal);
-                const isLong = text.length > MAX_OUTPUT && !options.full;
-                const shown = isLong ? brief(text, code.keep(ctx.threadId, text), false) : text;
+                const canKeep = status === "ok" && text.length > MAX_OUTPUT && text.length <= MAX_SAVED && !options.full;
+                const shown = canKeep ? brief(text, code.keep(ctx.threadId, text), false) : clip(text, options.full, undefined, "ask for less, such as one page at a time");
                 return status === "ok" ? out(shown) : { exitCode: 1, stderr: `${shown}\n` };
               }
               const asked = needsUser(ctx.threadId, options.why, action);
@@ -984,6 +987,10 @@ const INSIDE_RULES = {
   "all but set apart": "They run freely, except the ones the user set to ask or switched off",
 };
 const ACCESS_SAID: Record<Access, string> = { ask: "ask about everything", risky: "ask only about risky things", full: "full access" };
+
+/** What a promise gives, or `otherwise` when it takes too long or fails. */
+const soon = <Value>(promise: Promise<Value>, otherwise: Value): Promise<Value> =>
+  Promise.race([promise.catch(() => otherwise), new Promise<Value>((resolve) => setTimeout(resolve, ADVICE_TIME, otherwise).unref())]);
 
 const out = (text: string) => ({ exitCode: 0, stdout: `${text}\n` });
 

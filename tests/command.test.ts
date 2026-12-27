@@ -26,6 +26,18 @@ test("a script and what it works on can come from files on the agent's own machi
   expect((await world.cli("code")).stderr).toContain("--file <path>");
 });
 
+test("a path is read from the folder the agent is in, on any kind of machine", async () => {
+  const files = { "/work/job.js": "return 1", "C:\\work\\job.js": "return 2", "C:\\job.js": "return 3" };
+  const world = await setup([], { files });
+  expect((await world.cliIn("/work/deep", "code", "--file", "../job.js")).stdout).toBe("1\n");
+  expect((await world.cliIn("C:\\work", "code", "--file", "job.js")).stdout).toBe("2\n");
+  expect((await world.cliIn("C:\\work", "code", "--file", "\\job.js")).stdout).toBe("3\n");
+  expect((await world.cli("code", "--file", "job.js")).stderr).toContain("isn't a full path");
+  const homeless = await setup([], { files, environmentId: null });
+  expect((await homeless.cli("code", "--file", "/work/job.js")).stderr).toContain("no machine of its own");
+  expect(homeless.readFrom()).toEqual([]);
+});
+
 test("a picture's worth of text fits in one call", async () => {
   const world = await setup([], { files: { "/work/photo.jpg": Buffer.alloc(1_500_000, 7) } });
   const { stdout } = await world.code("return (await searchatlas.get_balance({ image: data })).got.image.length", "--data", "/work/photo.jpg");
@@ -55,6 +67,7 @@ test("a missing --why is said before anything runs", async () => {
   const { stderr } = await world.code(`await searchatlas.get_balance(); await searchatlas.ppc_set_remote_status({ campaign: 1 })`);
   expect(stderr).toContain("ppc_set_remote_status asks the user first. Add --why");
   expect(world.calls()).toEqual([]);
+  expect((await world.code(`return "ppc_set_remote_status"`)).stdout).toBe("ppc_set_remote_status\n"); // only named, not called
 });
 
 test("a name that isn't an app here says where to look", async () => {
@@ -83,6 +96,27 @@ test("a wrong tool name comes with the closest ones, and an app answers to its n
   const world = await setup([{ id: "paid-media", name: "Paid Media", url: "https://media.test/mcp" }]);
   expect((await world.cli("run", "searchatlas", "ppc_campaigns_list")).stderr).toContain("The closest: ppc_list_campaigns");
   expect((await world.cli("show", "paid_media", "get_balance")).stdout).toContain("In a script: paid_media.get_balance()");
+});
+
+test("an app switched off in this chat stays off under its name in a script too", async () => {
+  const world = await setup([{ id: "paid-media", name: "Paid Media", url: "https://media.test/mcp" }]);
+  await world.cli("find", "balance");
+  expect(await world.change({ do: "use-in-chat", threadId: "thr_1", app: "paid-media", on: false })).toBe(200);
+  for (const app of ["paid-media", "paid_media"]) {
+    expect((await world.cli("run", app, "get_balance", ...WHY)).stderr).toContain("switched Paid Media off in this thread");
+    expect((await world.code(`return await apps["${app}"].get_balance()`, ...WHY)).stderr).toContain("switched Paid Media off in this thread");
+  }
+  expect((await world.code("return await paid_media.get_balance()")).stderr).toContain("The user switched Paid Media off");
+  expect(world.cards()).toHaveLength(0);
+  expect(world.calls("paid-media")).toEqual([]);
+});
+
+test("a lot of data fits in the box", async () => {
+  const rows = JSON.stringify({ rows: Array.from({ length: 60_000 }, (_, id) => ({ id, name: `Site number ${id}`, on: true })) });
+  expect(rows.length).toBeGreaterThan(2_500_000);
+  const world = await setup([], { files: { "/work/rows.json": rows, "/work/huge.txt": "x".repeat(4_000_001) } });
+  expect((await world.code("return data.rows.filter(({ on }) => on).length", "--data", "/work/rows.json")).stdout).toBe("60000\n");
+  expect((await world.code("return 1", "--data", "/work/huge.txt")).stderr).toContain("too large: 4000001 characters");
 });
 
 test("list answers from what it knows, unless it is told to check", async () => {

@@ -427,3 +427,16 @@ test("the description has to agree with the name", () => {
   expect(onlyLooksUp("GET_BRAND", "One brand.")).toBe(true);
   expect(onlyLooksUp("GET_BRAND", " ")).toBe(false);
 });
+
+test("a flag that is left out counts as what the app says it does by default", () => {
+  const read = (field: object) => ({
+    name: "FILES_GET_FILE",
+    description: "Gets one file.",
+    inputSchema: { properties: { id: { type: "string" }, delete_after: { type: "boolean", ...field } } },
+    hints: { readOnlyHint: true },
+  });
+  expect(riskIn("GET_FILE", read({ default: true }), { id: "a" })).toBe("May delete something");
+  expect(riskIn("GET_FILE", read({ description: "Deletes it after. Defaults to true." }), { id: "a" })).toBe("May delete something");
+  expect(riskIn("GET_FILE", read({ default: true }), { id: "a", delete_after: false })).toBeNull();
+  expect(riskIn("GET_FILE", read({ default: false }), { id: "a" })).toBeNull();
+});

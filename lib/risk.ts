@@ -1,5 +1,5 @@
 // What still asks in an app the user set to "ask only about risky things".
-import { mentionsSpending, WANTS_ASKING, type Tool } from "./gate";
+import { mentionsSpending, statedDefaults, WANTS_ASKING, type Tool } from "./gate";
 import { hasChange, isLookupName, onlyLooksUp, split } from "./lookup";
 
 /** These run code or call any address, so what they do can't be told. */
@@ -92,7 +92,8 @@ export function riskIn(action: string, tool: Tool, args: Record<string, unknown>
   if (!description.trim()) return "The app doesn't say what this does";
   if (costs(toolkit, description)) return "May spend money or credits";
   if (showsSecret(action, description)) return "May show a password or key";
-  const inInput = switchesIn(args).filter((name) => !isLookupName(name)).map(riskInName).find(Boolean);
+  // Left out, a flag such as `delete_after` still does what the app says it does by default.
+  const inInput = switchesIn({ ...statedDefaults(tool), ...args }).filter((name) => !isLookupName(name)).map(riskInName).find(Boolean);
   if (inInput) return inInput;
   const isLookup = hints?.readOnlyHint === true || onlyLooksUp(action, description);
   if (isLookup && !hasChange(action)) return null;

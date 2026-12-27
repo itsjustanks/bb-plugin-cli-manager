@@ -44,6 +44,10 @@ function defaultOf(field: unknown): unknown {
   return said ? said.toLowerCase() === "true" : undefined;
 }
 
+/** Every default the app states, for judging what a call really does. */
+export const statedDefaults = ({ inputSchema }: Tool): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(inputSchema?.properties ?? {}).flatMap(([key, field]) => (defaultOf(field) === undefined ? [] : [[key, defaultOf(field)]])));
+
 /** The input with every required field that was left out and has a default. The card shows these too. */
 export function withDefaults({ inputSchema }: Tool, args: Record<string, unknown>): Record<string, unknown> {
   const { properties = {}, required = [] } = inputSchema ?? {};

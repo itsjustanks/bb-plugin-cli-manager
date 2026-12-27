@@ -46,3 +46,12 @@ test("words that no tool has are named, and nonsense finds nothing", () => {
   expect(find("slashy")).toEqual({ unknown: ["slashy"], names: [], total: 0 });
   expect(find("the", "of")).toMatchObject({ names: [] });
 });
+
+test("an accent written in two ways is one word, and apps don't lend each other their words", () => {
+  const tool = (name: string, description: string) => ({ tool: lookup(name, description), appName: name.slice(-3) });
+  const cafe = [tool("list_one", "Every caf\u00e9 in town.")];
+  expect(search(cafe, ["cafe\u0301"], 5).total).toBe(1);
+  const deals = [1, 2, 3].map((n) => tool(`crm_deal_${n}_aaa`, "Invoices."));
+  const other = [1, 2, 3].map((n) => tool(`crm_note_${n}_bbb`, "Notes."));
+  expect(search([...deals, ...other], ["invoices"], 9).total).toBe(3);
+});

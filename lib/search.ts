@@ -15,6 +15,7 @@ function stem(word: string): string {
 }
 const splitUp = (text: string): string[] =>
   text
+    .normalize("NFC")
     .replace(/([a-z\d])([A-Z])/g, "$1 $2")
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
@@ -51,15 +52,18 @@ export function search<Entry extends { tool: Tool; appName: string }>(entries: E
   const asked = words.join(" ");
   const wanted = [...new Set(splitUp(asked))].filter((word) => !SMALL_WORDS.has(word));
   const met = new Set<string>();
-  const tools = entries.map((entry) => ({ entry, ...indexed(entry.tool), app: new Set(splitUp(entry.appName)) }));
+  const tools = entries.map((entry) => {
+    const { family, ...rest } = indexed(entry.tool);
+    return { entry, ...rest, initials: family, family: `${entry.appName}\n${family}`, app: new Set(splitUp(entry.appName)) };
+  });
 
   // Tools that start alike belong together, and some leave out what the rest say: `ppc_list_campaigns`
   // never mentions Google Ads, but half of the `ppc_` tools do.
   const families = new Map<string, { size: number; uses: Map<string, number>; meaning: Set<string> }>();
-  for (const { entry, family, weights } of tools) {
+  for (const { entry, initials, family, weights } of tools) {
     const found = families.get(family) ?? { size: 0, uses: new Map<string, number>(), meaning: new Set<string>() };
     families.set(family, found);
-    for (const word of spelledOut(family, entry.tool.description)) found.meaning.add(word);
+    for (const word of spelledOut(initials, entry.tool.description)) found.meaning.add(word);
     found.size += 1;
     for (const word of wanted) if (weights.has(word)) found.uses.set(word, (found.uses.get(word) ?? 0) + 1);
   }

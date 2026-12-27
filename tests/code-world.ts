@@ -21,12 +21,12 @@ afterEach(async () => {
 /** Files on the agent's machine, by their full path. */
 type Files = Record<string, string | Buffer>;
 
-export async function setup(added: AppAddress[] = [], { files = {}, connections = [] }: { files?: Files; connections?: Array<{ slug: string; name: string }> } = {}) {
+export async function setup(added: AppAddress[] = [], { files = {}, connections = [], environmentId = "env_1" }: { files?: Files; connections?: Array<{ slug: string; name: string }>; environmentId?: string | null } = {}) {
   const logs = mkdtempSync(join(tmpdir(), "cli-manager-code-"));
   const { bb, harness } = createFakePluginHost({
     pluginId: "cli-manager",
     sdk: {
-      threads: { send: async () => ({}) as never, get: async () => ({ environmentId: "env_1" }) as never },
+      threads: { send: async () => ({}) as never, get: async () => ({ environmentId }) as never },
       environments: { get: async () => ({ hostId: "host_agent" }) as never },
       files: {
         read: async ({ path }: { path: string }) => {
@@ -75,6 +75,7 @@ export async function setup(added: AppAddress[] = [], { files = {}, connections 
     restart: () => harness.lifecycle.reload(plugin),
     cancel: (id: string) => harness.behavior.cancelInteraction(id),
     readFrom: () => harness.inspection.sdk.callsTo("files.read").map((call) => JSON.stringify(call)),
+    cliIn: (cwd: string, ...argv: string[]) => harness.behavior.runCli(argv, { threadId: "thr_1", cwd } as never),
     cli: (...argv: string[]) => harness.behavior.runCli(argv, { threadId: "thr_1" } as never),
     code: (script: string, ...extra: string[]) => harness.behavior.runCli(["code", script, ...extra], { threadId: "thr_1" } as never),
     async approve(always = false) {
