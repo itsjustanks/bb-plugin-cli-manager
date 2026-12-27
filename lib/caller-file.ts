@@ -7,7 +7,7 @@ export type ScriptData = { kind: "json" | "text"; text: string };
 
 /** The whole path on the agent's machine, which may be another kind than the one BB runs on. */
 const fullPath = (path: string, folder: string | undefined): string | null =>
-  folder ? (posix.isAbsolute(folder) ? posix : win32).resolve(folder, path) : posix.isAbsolute(path) || /^[a-z]:[\\/]/i.test(path) ? path : null;
+  folder ? (posix.isAbsolute(folder) ? posix : win32).resolve(folder, path) : posix.isAbsolute(path) || /^([a-z]:[\\/]|\\\\)/i.test(path) ? path : null;
 
 /**
  * Reads a file an agent names in a command. The plugin runs where BB runs, and the agent
